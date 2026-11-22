@@ -1,0 +1,322 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; connect-src wss:; media-src blob:; frame-src 'none'; base-uri 'none'">
+<title>近屏 · 手机控制端</title>
+<style>
+ :root{color-scheme:light;--brand:#acdafa;--on-brand:#19394e;--blue:#315f7c;--soft:#e0eef8;--ink:#192430;--muted:#50606d;--paper:#f5f8fa;--card:#fff;--nav:#fcfdfe;--field:#edf1f4;--line:#ced6dd;--track:#88949f;--danger-bg:#fbe6e8;--danger:#8b3040}
+:root[data-dark=true]{color-scheme:dark;--ink:#edf1f4;--muted:#b1bdc7;--paper:#12181e;--card:#1d262f;--nav:#172028;--field:#2c3742;--line:#424e5a;--track:#56616c;--danger-bg:#422930;--danger:#ffb6be}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.48 Roboto,"Noto Sans CJK SC",system-ui,sans-serif}main{max-width:650px;margin:auto;padding:26px 20px 100px}h1,h2,h3,p{margin:0}h1{font-size:36px;font-weight:550;letter-spacing:-2px}header{display:flex;align-items:center;gap:14px;margin:12px 3px 25px}header p{color:var(--muted);font-size:14px}
+.mark{width:51px;height:51px;position:relative;border-radius:17px;background:var(--brand)}.mark:before,.mark:after{content:"";position:absolute;width:22px;height:15px;border:2px solid var(--on-brand);border-radius:4px;top:13px;left:10px}.mark:after{left:19px;top:22px;background:var(--brand);border-color:var(--on-brand)}
+h2{font-size:15px;font-weight:650;color:var(--blue);margin:23px 3px 9px}h3{font-size:19px;font-weight:600}.card{background:var(--card);border-radius:20px;overflow:hidden}.pad{padding:17px 19px}.hero{position:relative;isolation:isolate;padding:20px;background:linear-gradient(112deg,var(--soft),var(--card));border-radius:21px;min-height:135px}.hero h3{font-size:24px;margin:6px 0 14px}.hero:after{content:"";position:absolute;right:22px;top:32px;width:71px;height:45px;border:3px solid var(--line);border-radius:8px;box-shadow:8px 8px 0 -2px var(--soft),8px 8px 0 0 var(--line);transform:rotate(-7deg);z-index:-1}.hero #status{display:inline-block;max-width:100%;background:var(--field);color:var(--ink);border-radius:12px;padding:4px 11px;font-size:13px;overflow-wrap:anywhere}.muted,.desc{color:var(--muted);font-size:14px}.desc{margin:4px 0 12px}.pad+.pad{border-top:1px solid var(--line)}
+button,textarea,input{font:inherit}button{border:0;background:var(--brand);color:var(--on-brand);border-radius:13px;padding:10px 17px;min-height:44px;font-weight:560;cursor:pointer}button:disabled{opacity:.45}.soft,#keys button{background:var(--soft);color:var(--blue)}button:focus-visible,textarea:focus-visible,input:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+textarea{display:block;width:100%;border:1px solid var(--line);background:var(--field);border-radius:11px;padding:10px 12px;height:53px;margin:9px 0;color:var(--ink);font-size:14px}#offer{height:48px}.actions{display:flex;gap:8px;flex-wrap:wrap}.switchrow{display:flex;align-items:center;justify-content:space-between;gap:15px}.switchrow span small{display:block;font-size:13px;color:var(--muted);margin-top:3px}input[type=checkbox]{appearance:none;width:46px;height:28px;border-radius:20px;background:var(--track);position:relative;flex:none;margin:0}input[type=checkbox]:before{content:"";width:20px;height:20px;background:white;border-radius:50%;position:absolute;left:4px;top:4px}input:checked{background:var(--brand)}input:checked:before{left:22px}
+video{width:100%;height:auto;display:block;background:#151925;touch-action:manipulation}#keys{display:flex;gap:6px;flex-wrap:wrap;margin-top:12px}#stop{margin-top:16px;background:var(--danger-bg);color:var(--danger)}#devices p{padding:16px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:7px;flex-wrap:wrap}#devices span{flex:1;min-width:100px;overflow-wrap:anywhere}#devices button:last-child{background:transparent;color:var(--muted)}
+nav{position:fixed;z-index:2;bottom:0;left:0;right:0;background:var(--nav);border-top:1px solid var(--line);display:flex;justify-content:center;padding:6px 0}nav button{display:grid;justify-items:center;gap:3px;width:min(33.33%,175px);background:transparent;color:var(--muted);font-size:13px;padding:3px;line-height:1.2}nav i{height:26px;width:56px;border-radius:14px;display:grid;place-items:center}nav button[aria-current=page]{color:var(--blue)}nav button[aria-current=page] i{background:var(--soft)}.monitor,.tiles{display:block;width:18px;height:13px;border:2px solid currentColor;border-radius:3px;position:relative}.monitor:after{content:"";position:absolute;width:10px;height:2px;background:currentColor;bottom:-5px;left:2px}.tiles{width:7px;height:7px;margin:-8px 8px 0 0;border:0;background:currentColor;border-radius:2px;box-shadow:9px 0,0 9px,9px 9px}
+[hidden]{display:none!important}@media(orientation:landscape) and (max-height:550px){main{padding-top:8px}header{margin:3px 0 10px}#remote video{width:auto;max-width:100%;max-height:75vh;margin:auto}}
+.streamOpts{display:flex;gap:12px;flex-wrap:wrap}.streamOpts label{flex:1;min-width:105px;font-size:14px;color:var(--muted)}.streamOpts select,.streamOpts input{display:block;width:100%;margin-top:5px;border:1px solid var(--line);border-radius:10px;padding:9px;background:var(--field);color:var(--ink);font:inherit}.streamLine{margin:10px 0;font-size:14px;color:var(--muted)}#stage{position:relative}.immersive #stage{position:fixed;inset:0;background:#000;z-index:10;display:block;overflow:hidden}.immersive #stage video{width:100%;height:100%;max-width:none;position:absolute;inset:0;min-width:0;min-height:0;max-height:none;background:#000;object-fit:contain}.immersive{overflow:hidden;background:#000}
+
+#rail{display:none}
+.immersive #rail:not([hidden]){position:absolute;inset:0 0 0 auto;display:flex;flex-direction:column;width:var(--rail-width);background:#000;overflow-y:auto}
+#rail button{flex:1 0 44px;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:4px;width:100%;border-radius:0;background:#000;color:#aaa;font:500 12px/1.25 system-ui;padding:4px}
+#rail button:active{color:white;background:#151515}
+#rail button:disabled{opacity:.45}
+#rail button span{max-width:5em;text-align:center}
+#rail i{font:24px/1 sans-serif;color:#aaa}
+
+.immersive #screen{touch-action:none}
+#dismissDrawer{position:absolute;inset:0 var(--rail-width,0px) 0 0}
+#drawer{position:absolute;right:var(--rail-width,0px);top:0;bottom:0;width:clamp(280px,35vw,440px);max-width:calc(100% - var(--rail-width,0px));overflow:auto;background:var(--paper);color:var(--ink);padding:10px 13px 18px;overscroll-behavior:contain;color-scheme:inherit}
+#drawer header{margin:0 1px 9px;justify-content:space-between}#drawerTitle{font-size:15px}
+#drawer button,#drawer select{color:var(--ink);background:var(--field);font-size:14px;border-radius:9px}
+#drawer #drawerClose{background:transparent;color:var(--muted);padding:2px 8px;min-height:32px}
+#drawerBody{display:grid;gap:10px;min-width:0}
+#drawerBody>button{text-align:left}
+#drawer h3{font:550 13px/1.2 system-ui;color:var(--muted);margin:2px 2px -3px}
+.quickOps{display:flex;overflow-x:auto;gap:7px;scroll-snap-type:x proximity;scrollbar-width:none}
+#drawer .quickOps button{flex:0 0 auto;min-width:clamp(56px,6.3vw,76px);white-space:nowrap;display:grid;align-content:center;justify-items:center;gap:4px;min-height:61px;padding:5px 6px;font-size:12px;scroll-snap-align:start}
+.actionIcon{width:20px;height:20px;color:inherit;flex:none;pointer-events:none}
+#drawer button[aria-pressed=true]{background:var(--brand);color:var(--on-brand)}
+.controlGroup{background:var(--card);border-radius:12px;overflow:hidden}
+#drawer .optionSwitch,#drawer .settingsLinks button{display:flex;align-items:center;text-align:left;gap:10px;width:100%;min-height:47px;border-radius:0;background:transparent;padding:8px 13px}
+.optionSwitch i{margin-left:auto;position:relative;width:34px;height:20px;border-radius:20px;background:var(--track);flex:none}
+.optionSwitch i:after{content:'';position:absolute;background:#f0f2f8;width:14px;height:14px;top:3px;left:3px;border-radius:50%}
+.optionSwitch[aria-checked=true] i{background:var(--brand)}.optionSwitch[aria-checked=true] i:after{left:17px}
+#drawer .modeOps{display:flex;gap:3px;margin:5px;padding:3px;background:var(--field);border-radius:9px}
+#drawer .modeOps label{position:relative;flex:1;text-align:center;padding:9px 2px;font-size:14px;border-radius:6px}
+#drawer .modeOps input{position:absolute;inset:0;opacity:0;width:100%;height:100%;margin:0}
+#drawer .modeOps label:has(input:checked){background:var(--brand);color:var(--on-brand);font-weight:650}
+#drawer .modeOps label:has(input:focus-visible){outline:2px solid var(--blue)}
+#drawer .modeGroup p{padding:0 14px 9px;margin:-3px 0 0;color:var(--muted);font-size:12px}
+#drawer .settingsLinks button+button,#drawer .modeGroup p+button{border-top:1px solid var(--line)}
+.settingsLinks button:after{content:'›';font-size:19px;color:var(--muted);margin-left:auto}
+#drawer label,#drawerBody p,#drawerNote{font-size:14px;padding:6px}
+#drawerNote:empty{display:none}#drawer select{padding:6px;margin-left:10px}
+#mousePad{position:absolute;bottom:12px;left:50%;transform:translateX(-50%);display:flex;gap:8px}
+#virtualPad{position:absolute;right:calc(var(--rail-width,0px) + 10px);bottom:16px;width:100px;height:66px;color:#fff;background:#24374dc9;touch-action:none;user-select:none}
+#mousePad button{touch-action:none;user-select:none;-webkit-user-select:none;background:#182538c9;border:1px solid #8793a5}
+#pointerSurface{position:absolute;inset:0;touch-action:none;user-select:none;-webkit-user-select:none}
+#cursor span{display:block;transform:rotate(-135deg)}#cursor canvas{display:block}#cursor{position:absolute;pointer-events:none;color:white;text-shadow:0 1px 3px black;font-size:16px}
+
+.appearanceChoices{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.appearanceChoices label,.swatches label{position:relative;cursor:pointer;min-height:48px;border-radius:12px;display:flex;align-items:center;justify-content:center;gap:8px;background:var(--field);font-size:14px}
+.appearanceChoices label.active,.swatches label.active{background:var(--soft);color:var(--blue);box-shadow:inset 0 0 0 2px var(--blue);font-weight:650}
+.appearanceChoices input,.swatches input{position:absolute;inset:0;width:100%;height:100%;opacity:0;margin:0;cursor:pointer}
+.appearanceChoices label:focus-within,.swatches label:focus-within{outline:2px solid var(--blue);outline-offset:1px}
+.swatches{display:grid;grid-template-columns:repeat(auto-fit,minmax(86px,1fr));gap:8px}
+.swatches i{width:19px;height:19px;border-radius:50%;background:var(--swatch);border:1px solid #80808055}
+#settingsTab i{font:22px/1 sans-serif}
+</style>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><symbol id="icon-exit" viewBox="0 0 24 24"><path d="M13 4H5v16h8 M10 12h11m-4-4 4 4-4 4" stroke="currentColor" fill="none" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol><symbol id="icon-rotate" viewBox="0 0 24 24"><path d="M4 9a8 8 0 0 1 14-4l2 2m0-4v4h-4 M20 15a8 8 0 0 1-14 4l-2-2m0 4v-4h4" stroke="currentColor" fill="none" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol><symbol id="icon-sound" viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4z M16 9q3 3 0 6m3-9q6 6 0 12" stroke="currentColor" fill="none" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol><symbol id="icon-eye" viewBox="0 0 24 24"><path d="M2 12q10-14 20 0-10 14-20 0z M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z" stroke="currentColor" fill="none" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol><symbol id="icon-pip" viewBox="0 0 24 24"><path d="M3 4h18v16H3z M12 11h7v6h-7z" stroke="currentColor" fill="none" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol><symbol id="icon-key" viewBox="0 0 24 24"><path d="M3 4h18v16H3z M8 16l4-9 4 9m-6-3h4" stroke="currentColor" fill="none" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol><symbol id="icon-image" viewBox="0 0 24 24"><path d="M3 4h18v16H3z M4 18l6-6 4 3 3-5 4 5" stroke="currentColor" fill="none" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol><symbol id="icon-screen" viewBox="0 0 24 24"><path d="M2 4h20v13H2z M8 21h8m-4-4v4" stroke="currentColor" fill="none" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol><symbol id="icon-usb" viewBox="0 0 24 24"><path d="M12 21V3m-3 3 3-3 3 3 M12 14l6-4V7m-6 10-6-4v-3" stroke="currentColor" fill="none" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol><symbol id="icon-shield" viewBox="0 0 24 24"><path d="M12 2l8 3v6q0 7-8 11-8-4-8-11V5z M8 12l3 3 5-6" stroke="currentColor" fill="none" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol><symbol id="icon-tools" viewBox="0 0 24 24"><path d="M5 4l15 15-2 2L3 6z M4 19l5-5m5-5 5-5" stroke="currentColor" fill="none" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol><symbol id="icon-more" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16" stroke="currentColor" fill="none" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol><symbol id="icon-grid" viewBox="0 0 24 24"><path d="M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z" stroke="currentColor" fill="none" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol></defs></svg>
+<main><header><div class="mark" aria-hidden="true"></div><div><h1>近屏</h1><p>远程桌面控制端</p></div></header>
+<div id="home"><div class="hero"><div class="muted">当前会话</div><h3 id="sessionTitle">连接电脑</h3><p id="status" role="status">等待配对</p></div>
+<section id="pair"><h2>扫码配对</h2><div class="card pad"><button id="scan">扫码连接电脑</button><div id="scanner" hidden><video id="camera" muted autoplay playsinline style="max-height:36vh"></video><button id="cancelScan" class="soft">取消扫码</button></div></div><h2>手动配对</h2><div class="card"><div class="pad"><h3>手机邀请</h3><p class="desc">生成邀请后，复制到电脑端授权。</p><div class="actions"><button id="start">生成邀请</button><button id="copy" class="soft" disabled>复制邀请</button></div><textarea hidden id="offer" readonly aria-label="手机邀请"></textarea></div>
+<div class="pad"><h3>电脑答复</h3><textarea id="answer" placeholder="把电脑端生成的答复粘贴到这里" aria-label="电脑答复"></textarea><button id="connect" class="soft">连接电脑</button></div></div>
+<h2>网络设置</h2><label class="card pad switchrow"><span>仅使用局域网<small>默认优先局域网，不可达时尝试 P2P</small></span><input id="local" type="checkbox"></label></section>
+<section id="remote" hidden><h2>远程桌面</h2><div class="card"><div id="stage"><video id="screen" autoplay muted playsinline></video><div id="pointerSurface" hidden></div><aside id="rail" aria-label="全屏工具" hidden></aside><audio id="soundOut" autoplay muted></audio><div id="cursor" hidden><canvas hidden></canvas><span>➤</span></div><button id="virtualPad" hidden aria-label="虚拟鼠标触控区">触控板</button><div id="mousePad" hidden><button data-click="click">左键</button><button data-click="right">右键</button></div><div id="dismissDrawer" hidden></div><section id="drawer" aria-label="远控操作" hidden><header><b id="drawerTitle">操作</b><button id="drawerClose">关闭</button></header><div id="drawerBody"></div><p id="drawerNote" role="status"></p></section></div><div class="pad"><div class="streamOpts"><label>画质<select id="quality"><option>360p</option><option selected>720p</option><option>1080p</option><option value="2K">2K · 1440p</option><option value="4K">4K · 2160p</option><option value="native">原画 · 屏幕分辨率</option></select></label><label>目标帧率（fps）<input id="fps" type="number" inputmode="numeric" min="30" max="240" step="1" value="30" list="fpsPresets"><datalist id="fpsPresets"><option value="30"><option value="60"><option value="90"><option value="120"><option value="144"><option value="165"><option value="240"></datalist></label></div><p class="streamLine" id="applied" role="status"></p><p class="streamLine" id="received">正在读取画面数据…</p><button id="enterFull">全屏控制</button><small>全屏时使用系统返回键或返回手势退出</small></div><div class="pad"><label class="switchrow"><span>下次点击使用右键<small>通常点按画面即为左键单击</small></span><input id="right" type="checkbox"></label></div></div><h2>快捷操作</h2><div id="keys"><button data-key="up">向上滚动</button><button data-key="down">向下滚动</button><button data-key="enter">回车</button><button data-key="backspace">退格</button><button data-key="esc">Esc</button></div></section>
+<button id="stop" hidden>断开本次连接</button></div>
+<div id="library" hidden><h2>可信任电脑</h2><section class="card" id="saved" hidden><div id="devices"></div></section><div id="empty" class="card pad"><h3>还没有可信任电脑</h3><p class="desc">首次配对时，在电脑端勾选「信任这台手机」。下次打开近屏即可自动连接。</p><button id="gotoPair">去配对</button></div></div><section id="settings" hidden><h2>显示模式</h2><div class="card pad appearanceChoices" role="radiogroup" aria-label="显示模式"><label><input type="radio" id="appearance-system" name="appearance" value="system">跟随系统</label><label><input type="radio" id="appearance-light" name="appearance" value="light">浅色</label><label><input type="radio" id="appearance-dark" name="appearance" value="dark">深色</label></div><h2>主题配色</h2><div class="card pad swatches" role="radiogroup" aria-label="主题配色"><label><input type="radio" id="accent-ocean" name="accent" value="ocean"><i aria-hidden="true" style="--swatch:#acdafa"></i>海蓝</label><label><input type="radio" id="accent-indigo" name="accent" value="indigo"><i aria-hidden="true" style="--swatch:#4753a0"></i>靛青</label><label><input type="radio" id="accent-teal" name="accent" value="teal"><i aria-hidden="true" style="--swatch:#bce6bc"></i>青绿</label><label><input type="radio" id="accent-violet" name="accent" value="violet"><i aria-hidden="true" style="--swatch:#70419c"></i>紫罗兰</label><label><input type="radio" id="accent-rose" name="accent" value="rose"><i aria-hidden="true" style="--swatch:#f4bad0"></i>玫瑰</label></div></section></main>
+<nav aria-label="主导航"><button id="homeTab" aria-current="page"><i aria-hidden="true"><b class="monitor"></b></i>连接</button><button id="libraryTab"><i aria-hidden="true"><b class="tiles"></b></i>设备</button><button id="settingsTab"><i aria-hidden="true">⚙</i>设置</button></nav>
+<script src="paho.js"></script>
+<script>
+'use strict';
+const el = id => document.getElementById(id);
+const accents={"ocean": ["#acdafa", "#c5e7ff", "#e4f3ff", "#253e50"], "indigo": ["#4753a0", "#b6bcff", "#e6e8ff", "#32364f"], "teal": ["#bce6bc", "#cfefca", "#e8f6e6", "#2b4030"], "violet": ["#70419c", "#d7b2ff", "#f0e3fb", "#42304f"], "rose": ["#f4bad0", "#ffd3e1", "#ffedf3", "#4b343f"]};
+const systemColors=window.matchMedia('(prefers-color-scheme: dark)');
+function applyAppearance(){
+  const choice=localStorage.getItem('appearance')||'system';
+  const savedAccent=localStorage.getItem('accent');
+  const accent=Object.hasOwn(accents,savedAccent)?savedAccent:'ocean';
+  const dark=choice==='system'?(window.Near?.systemDark?Near.systemDark():systemColors.matches):choice==='dark';
+  const root=document.documentElement, palette=accents[accent];
+  root.dataset.dark=String(dark);
+  root.style.setProperty('--brand',palette[0]);
+  const pastelInk={teal:['#38673e','#223e29'],ocean:['#315f7c','#19394e'],rose:['#83445f','#422134']}[accent];
+  root.style.setProperty('--blue',dark?palette[1]:(pastelInk?.[0]||palette[0]));
+  root.style.setProperty('--on-brand',pastelInk?.[1]||'#ffffff');
+  root.style.setProperty('--soft',palette[dark?3:2]);
+  for(const input of document.querySelectorAll('#settings input')){
+    input.checked=input.value===(input.name==='appearance'?choice:accent);
+    input.parentElement.classList.toggle('active',input.checked);
+  }
+  window.Near?.themeSurface?.(dark);
+}
+el('settings').onchange=e=>{
+  if(e.target.matches('input[type=radio]')){
+    localStorage.setItem(e.target.name,e.target.value);applyAppearance();
+  }
+};
+systemColors.addListener(applyAppearance);
+applyAppearance();
+let pc, channel, deadline, routePoll, currentDevice=null;
+let settingsTimer, previousSample;
+let shellTools=false;
+const rail=el('rail');
+function layoutRail(){
+  const video=el('screen'),stage=el('stage');
+  const width=video.videoWidth && Math.floor(Math.max(0,stage.clientWidth-stage.clientHeight*video.videoWidth/video.videoHeight)/2);
+  rail.hidden=!document.body.classList.contains('immersive') || width<44;
+  el('stage').style.setProperty('--rail-width',(rail.hidden?0:width)+'px');
+}
+new ResizeObserver(layoutRail).observe(el('stage'));
+el('screen').addEventListener('resize',layoutRail);
+const toolbarItems=[
+  ['操作','☷','options'],['键盘','⌨','keyboardPanel'],
+  ['显示桌面','▱','desktop'],['所有窗口','▦','taskView']
+];
+function renderRail(){
+  rail.replaceChildren();
+  for(const [label,icon,action] of toolbarItems){
+    const button=document.createElement('button');
+    const glyph=document.createElement('i'),caption=document.createElement('span');
+    glyph.textContent=icon;glyph.setAttribute('aria-hidden','true');
+    caption.textContent=label;
+    button.id='rail-'+action;
+    button.disabled=['keyboardPanel','desktop','taskView'].includes(action) && !shellTools;
+    if(button.disabled)button.setAttribute('aria-label',label+'，需更新电脑端');
+    button.append(glyph,caption);
+    button.onclick=()=>{
+      if(action==='options')toggleDrawer();
+      else send({type:action});
+    };
+    rail.append(button);
+  }
+}
+const stageHome=el("stage").parentNode;
+function fullControl(enable){
+  if(enable && el('remote').hidden)return;
+  if(enable)document.body.appendChild(el('stage'));
+  else if(el('stage').parentNode!==stageHome)stageHome.prepend(el('stage'));
+  document.body.classList.toggle('immersive',enable);
+  stopContacts();closeDrawer();renderRail();layoutRail();syncOverlay();
+  if(window.Near && Near.fullScreen)Near.fullScreen(enable);
+  else if(enable && !document.fullscreenElement)el('stage').requestFullscreen?.().catch(()=>{});
+  else if(!enable && document.fullscreenElement)document.exitFullscreen().catch(()=>{});
+}
+document.addEventListener('fullscreenchange',()=>{if(!document.fullscreenElement && document.body.classList.contains('immersive'))fullControl(false);});
+el('enterFull').onclick=()=>fullControl(true);
+const savedQuality=localStorage.getItem('quality')||'720p';
+if([...el('quality').options].some(o=>o.value===savedQuality))el('quality').value=savedQuality;
+const savedFPS=Number(localStorage.getItem('fps'));
+if(Number.isInteger(savedFPS) && savedFPS>=30 && savedFPS<=240)el('fps').value=savedFPS;
+function requestSettings(initial=false){
+  const fps=el('fps').valueAsNumber, quality=el('quality').value;
+  if(!Number.isInteger(fps)||fps<30||fps>240){el('applied').textContent='请输入 30 至 240 之间的整数';return;}
+  if(initial!==true){localStorage.setItem('quality',quality);localStorage.setItem('fps',fps);localStorage.customStream='1';}
+  clearTimeout(settingsTimer);
+  send({type:'streamSettings',quality,fps,inherit:initial===true && !localStorage.customStream});
+  el('applied').textContent='正在应用视频设置…';
+  settingsTimer=setTimeout(()=>{el('applied').textContent='电脑未确认设置，请使用 1.4 或更高版本电脑端';},3500);
+}
+el('quality').onchange=el('fps').onchange=requestSettings;
+function receiveControl(raw,peer){
+  const m=JSON.parse(raw);
+  if(m.type==='railCapabilities'){shellTools=m.shell===true;advanced=m.pointer===true;tabletCap=m.tablet===true;audioCap=m.audio===true;renderRail();updateOptions();return;}
+  if(m.type==='cursorShape'){applyCursor(m);return;}
+  if(m.type==='audioState'){audioOn=m.enabled;el('soundOut').muted=!audioOn;updateOptions();if(m.reason)notice(m.reason);return;}
+  if(m.type==='streamApplied'){
+    if(m.quality!==el('quality').value || (m.requested??m.fps)!==el('fps').valueAsNumber)return;
+    clearTimeout(settingsTimer);
+    el('applied').textContent='目标 · '+(m.quality==='native'?'原画':m.quality)+' / '+m.fps+' fps';
+  }else if(m.type==='hostSettings'){clearTimeout(settingsTimer);el('quality').value=m.quality;el('fps').value=m.fps;el('applied').textContent='电脑设定 · '+m.quality+' / '+m.fps+' fps';}
+  else return handleTrustMessage(raw,peer);
+}
+function updateReceived(stats){
+  stats.forEach(s=>{
+    if(s.type!=='inbound-rtp' || s.kind!=='video' || !s.frameWidth)return;
+    let fps=s.framesPerSecond;
+    if(!Number.isFinite(fps) && previousSample && s.timestamp>previousSample.timestamp)
+      fps=(s.framesDecoded-previousSample.framesDecoded)*1000/(s.timestamp-previousSample.timestamp);
+    previousSample=s;
+    el('received').textContent='实际接收 · '+s.frameWidth+' × '+s.frameHeight+(Number.isFinite(fps)?' / '+Math.max(0,Math.round(fps))+' fps':'');
+  });
+}
+function tab(name){
+  for(const page of ['home','library','settings']){
+    el(page).hidden=page!==name;
+    el(page+'Tab').setAttribute('aria-current',page===name?'page':'false');
+  }
+  window.scrollTo(0,0);
+}
+for(const name of ['home','library','settings'])el(name+'Tab').onclick=()=>tab(name);
+el('gotoPair').onclick=()=>tab('home');
+function status(s){el('status').textContent=s;}
+function reset(s){
+  if(document.body.classList.contains('immersive'))fullControl(false);
+  resetOptions();clearTimeout(settingsTimer);previousSample=null;el('received').textContent='正在读取画面数据…';
+  clearTimeout(deadline); clearInterval(routePoll);
+  currentDevice=null;
+  el('sessionTitle').textContent='连接电脑'; el('offer').hidden=true; el('copy').disabled=true;
+  const old=pc; pc=null; channel=null;
+  if(old)old.close();
+  el('screen').srcObject=null; el('remote').hidden=true; el('pair').hidden=false;
+  el('stop').hidden=true; el('start').disabled=false; el('connect').disabled=false;
+  el('offer').value=''; el('answer').value=''; el('right').checked=false; status(s);
+}
+async function showRoute(peer){
+  const stats=await peer.getStats();
+  if(pc!==peer)return;
+  updateReceived(stats);
+  let chosen;
+  stats.forEach(s=>{if(s.type==='transport' && s.selectedCandidatePairId)chosen=stats.get(s.selectedCandidatePairId);});
+  if(!chosen)stats.forEach(s=>{if(s.type==='candidate-pair' && s.nominated && s.state==='succeeded')chosen=s;});
+  if(!chosen)return;
+  const a=stats.get(chosen.localCandidateId), b=stats.get(chosen.remoteCandidateId);
+  if(!a || !b)return;
+  const bothHost=a.candidateType==='host' && b.candidateType==='host';
+  const address=(b.address || b.ip || '').toLowerCase();
+  const localAddress=/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|f[cd][0-9a-f]{2}:|fe[89ab][0-9a-f]:)/.test(address);
+  const route=bothHost?(localAddress?'局域网直连':'主机地址直连'):'P2P 穿透';
+  status('已连接 · '+route+' ('+a.candidateType+' / '+b.candidateType+')');
+}
+async function start(device=null,phase=device?'lan':'manual'){
+  const localTrial=phase==='lan';
+  const mayFallback=localTrial && device.cloud && !el('local').checked;
+  tab('home');reset(localTrial?'正在探测局域网…':device?'正在尝试 P2P 直连…':'正在收集直连地址…');
+  el('start').disabled=true;
+  let peer,opened=false;
+  function failed(message){
+    if(pc!==peer)return;
+    if(mayFallback && !opened){start(device,'p2p-local');return;}
+    reset(message);
+  }
+  try{
+    const stun=!localTrial && !el('local').checked && (!device?.qr || !!device.stun);
+    peer=new RTCPeerConnection({iceServers:stun?[{urls:device?.stun || 'stun:stun.l.google.com:19302'}]:[]});
+    pc=peer; el('stop').hidden=false;
+    currentDevice=device && device.id;
+    channel=peer.createDataChannel('control');
+    channel.onmessage=e=>{if(pc===peer)Promise.resolve().then(()=>receiveControl(e.data,peer)).catch(()=>status('保存可信任电脑失败，请检查应用存储空间'));};
+    peer.addTransceiver('video',{direction:'recvonly'});
+    peer.addTransceiver('audio',{direction:'recvonly'});
+    peer.ontrack=e=>{if(pc===peer)el(e.track.kind==='audio'?'soundOut':'screen').srcObject=new MediaStream([e.track]);};
+    peer.onconnectionstatechange=()=>{
+      if(pc===peer && ['failed','closed'].includes(peer.connectionState))failed(currentDevice?'直连已结束，可从可信任电脑列表重试':'直连已结束或失败，请重新配对。跨网时可换一个允许 UDP 的网络重试。');
+    };
+    channel.onopen=()=>{
+      if(pc!==peer)return;
+      opened=true; clearTimeout(deadline); el('remote').hidden=false; el('pair').hidden=true;
+      tab('home'); el('sessionTitle').textContent='正在控制桌面';
+      channel.send(JSON.stringify({type:'hello',name:window.Near?Near.model():'浏览器'}));
+      shellTools=false;renderRail();send({type:'railCapabilities'});
+      requestSettings(true);status('已连接'); showRoute(peer).catch(()=>{});
+      routePoll=setInterval(()=>showRoute(peer).catch(()=>{}),4000);
+    };
+    channel.onclose=()=>{if(pc===peer)reset('电脑已结束控制');};
+    await peer.setLocalDescription(await peer.createOffer());
+    await new Promise(resolve=>{
+      const done=()=>{clearTimeout(timer);peer.removeEventListener('icegatheringstatechange',check);resolve();};
+      const check=()=>{if(peer.iceGatheringState==='complete')done();};
+      const timer=setTimeout(done,12000);peer.addEventListener('icegatheringstatechange',check);check();
+    });
+    if(pc!==peer)return;
+    if(!peer.localDescription.sdp.includes('a=candidate:')){failed('没有可用的网络地址');return;}
+    const offer={type:'offer',sdp:peer.localDescription.sdp,stun};
+    if(device){
+      status('正在重连 '+device.name+'…');
+      const answer=device.qr?await qrAnswer(device,offer,peer):await trustedAnswer(device,offer,peer,phase);
+      if(pc===peer && localTrial && !answer && mayFallback){start(device,'p2p');return;}
+      if(pc!==peer)return;
+      if(!answer || answer.error)throw Error(answer && answer.error || '局域网未发现已授权电脑，请检查电脑端和防火墙');
+      await connectAnswer(peer,answer,localTrial?8000:35000,failed);
+    }else{
+      el('offer').value=JSON.stringify(offer); el('offer').hidden=false; el('copy').disabled=false;
+      status('邀请已生成，请复制给电脑');
+    }
+  }catch(e){if(pc===peer || (!peer && !pc))reset((device?'重连失败：':'生成失败：')+e.message);}
+}
+el('start').onclick=()=>start();
+el('copy').onclick=async()=>{
+  const box=el('offer');if(!box.value)return;
+  box.focus();box.select();
+  try{if(!document.execCommand('copy'))throw Error();status('已复制邀请');}
+  catch{status('已选中邀请，请长按复制');}
+};
+el('connect').onclick=async()=>{
+  const peer=pc; if(!peer){status('请先生成手机邀请');return;}
+  try{
+    const a=JSON.parse(el('answer').value);if(a.type!=='answer')throw Error('需要电脑答复');
+    await connectAnswer(peer,a);
+  }catch(e){if(pc===peer)status('连接失败：'+e.message);}
+};
+async function connectAnswer(peer,a,timeout=35000,onTimeout=reset){
+    await peer.setRemoteDescription(a);
+    if(pc!==peer)return;
+    el('connect').disabled=true;status('正在测试直连路径…');
+    deadline=setTimeout(()=>{if(pc===peer && channel.readyState!=='open')onTimeout(currentDevice?'已验证设备，但直连超时。请检查网络并从设备列表重试。':'直连超时。请检查防火墙和网络，重新配对。');},timeout);
+}
+function send(event){if(viewOnly && inputActions.has(event.type))return;if(channel && channel.readyState==='open')channel.send(JSON.stringify(event));}
+el('screen').onclick=e=>{
+  if(inFull() && (tabletMode || pointerMode || !el('drawer').hidden))return;
+  const rect=e.currentTarget.getBoundingClientRect();
+  const v=e.currentTarget;
+  if(!v.videoWidth || !v.videoHeight)return;
+  const scale=Math.min(rect.width/v.videoWidth,rect.height/v.videoHeight);
+  const w=v.videoWidth*scale,h=v.videoHeight*scale;
+  const x=(e.clientX-rect.left-(rect.width-w)/2)/w,y=(e.clientY-rect.top-(rect.height-h)/2)/h;
+  if(x<0 || y<0 || x>1 || y>1)return;
+  send({type:el('right').checked?'right':'click',x,y});
+  el('right').checked=false;
+};
+el('keys').onclick=e=>{if(e.target.dataset.key)send({type:e.target.dataset.key});};
+el('stop').onclick=()=>reset('已断开');
+</script><script src="trust.js"></script><script src="jsQR.js"></script><script src="qr.js"></script><script src="operations.js"></script></html>

@@ -1,0 +1,14 @@
+aiortc==1.16.0
+av==19.0.2
+Pillow==13.0.0
+numpy==2.5.5
+pyinstaller==6.22.3
+pywin32==312
+paho-mqtt==2.2.0
+
+PyAudioWPatch==0.2.12.9
+mss==10.2.0
+
+customtkinter==6.0.0
+qrcode==8.2
+pystray==0.19.5

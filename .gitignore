@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+build/
+dist/
+*.spec
+*.p12
+*.jks
+*.keystore
+*.dpapi
+*.bin
+*.log

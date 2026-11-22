@@ -1,0 +1,552 @@
+import asyncio
+import ctypes
+import json
+import math
+import time
+import tkinter as tk
+import ipaddress
+import os
+import sys
+import winreg
+import subprocess
+from pathlib import Path
+from urllib.parse import urlparse
+import ifaddr
+import customtkinter
+from cursor_shape import share_cursor
+from output_audio import OutputAudio
+from touch_input import TouchInput
+from pairing import Pairing
+from preferences import Preferences
+from dashboard import Dashboard
+from concurrent.futures import ThreadPoolExecutor
+from fractions import Fraction
+import mss
+import numpy as np
+from aiortc.codecs import vpx
+from aiortc.mediastreams import MediaStreamError
+
+from aiortc import RTCConfiguration, RTCIceServer, RTCPeerConnection, RTCSessionDescription, VideoStreamTrack
+from av import VideoFrame
+from aiortc import RTCRtpSender
+from trusted import Trust
+
+
+user32 = ctypes.windll.user32
+try:
+    user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
+except AttributeError:
+    user32.SetProcessDPIAware()
+STUN = "stun:stun.l.google.com:19302"
+
+
+# aiortc 1.16 bounds VP8's adaptive encoder by these module-level limits.
+vpx.DEFAULT_BITRATE = 2_500_000
+vpx.MAX_BITRATE = 48_000_000
+HEIGHTS = {"360p":360, "720p":720, "1080p":1080, "2K":1440, "4K":2160, "native":None}
+
+
+class Desktop(VideoStreamTrack):
+    def __init__(self):
+        super().__init__()
+        self.settings = ("720p", 30)
+        self.worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="desktop-capture")
+        self.capture = None
+        self.monitor = 0
+        self.bounds = None
+        self.can_send = None
+        self.output_size = None
+        self.last = 0
+        self.origin = time.perf_counter()
+
+    def configure(self, quality, fps):
+        if not isinstance(quality,str) or quality not in HEIGHTS or type(fps) is not int or not 30 <= fps <= 240:
+            return False
+        self.settings = quality, fps
+        return True
+
+    def read_frame(self):
+        quality, fps = self.settings
+        delay = self.last + 1 / fps - time.perf_counter()
+        if delay > 0:
+            time.sleep(delay)
+        self.last = time.perf_counter()
+        if self.capture is None:
+            self.capture = mss.MSS()
+        monitors = self.capture.monitors[1:]
+        primary = next((m for m in monitors if m["left"] == 0 and m["top"] == 0), monitors[0])
+        chosen = monitors[self.monitor-1] if 0 < self.monitor <= len(monitors) else primary
+        self.bounds = chosen
+        pixels = np.asarray(self.capture.grab(chosen))
+        frame = VideoFrame.from_numpy_buffer(pixels, format="bgra")
+        short_side = min(frame.width, frame.height)
+        short_limit=HEIGHTS[quality]
+        long_limit={"360p":640,"720p":1280,"1080p":1920,"2K":2560,"4K":3840}.get(quality)
+        scale=min(1,short_limit/short_side,long_limit/max(frame.width,frame.height)) if short_limit else 1
+        width = max(2, round(frame.width * scale / 2) * 2)
+        height = max(2, round(frame.height * scale / 2) * 2)
+        frame = frame.reformat(width=width, height=height, format="yuv420p")
+        self.output_size = width,height
+        frame.pts = round((self.last - self.origin) * 90000)
+        frame.time_base = Fraction(1, 90000)
+        return frame
+
+    async def recv(self):
+        if self.can_send and not self.can_send():
+            raise MediaStreamError
+        if self.readyState != "live":
+            raise MediaStreamError
+        return await asyncio.get_running_loop().run_in_executor(self.worker, self.read_frame)
+
+    def close_capture(self):
+        if self.capture:
+            self.capture.close()
+
+    def stop(self):
+        if self.readyState == "live":
+            super().stop()
+            self.worker.submit(self.close_capture)
+            self.worker.shutdown(wait=False)
+
+
+# Fixed Windows shell shortcuts exposed by the fullscreen controller.
+SHELL_SHORTCUTS = {
+    "desktop": (0x5B, ord("D")),
+    "taskView": (0x5B, 0x09),
+    "keyboardPanel": (0x5B, 0x11, ord("O")),
+}
+
+
+def handle_input(raw, bounds=None):
+    if not isinstance(raw, str) or len(raw) > 200:
+        return
+    try:
+        event = json.loads(raw)
+        kind = event["type"]
+        if kind in ("click", "right", "move"):
+            x, y = event["x"], event["y"]
+            if not all(type(n) in (int, float) and math.isfinite(n) and 0 <= n <= 1 for n in (x, y)):
+                return
+            b = bounds or {"left":0,"top":0,"width":user32.GetSystemMetrics(0),"height":user32.GetSystemMetrics(1)}
+            user32.SetCursorPos(b["left"]+round(x*(b["width"]-1)),b["top"]+round(y*(b["height"]-1)))
+            if kind == "move":return
+            for flag in ((2, 4) if kind == "click" else (8, 16)):
+                user32.mouse_event(flag, 0, 0, 0, 0)
+        elif kind in ("up", "down"):
+            user32.mouse_event(0x800, 0, 0, 120 if kind == "up" else -120, 0)
+        elif kind in SHELL_SHORTCUTS:
+            keys = SHELL_SHORTCUTS[kind]
+            for key in keys:
+                user32.keybd_event(key, 0, 1 if key == 0x5B else 0, 0)
+            for key in reversed(keys):
+                user32.keybd_event(key, 0, 3 if key == 0x5B else 2, 0)
+        elif kind in ("enter", "backspace", "esc", "leftArrow", "upArrow", "rightArrow", "downArrow", "space"):
+            key = {"enter": 13, "backspace": 8, "esc": 27,"leftArrow":37,"upArrow":38,"rightArrow":39,"downArrow":40,"space":32}[kind]
+            user32.keybd_event(key, 0, 0, 0)
+            user32.keybd_event(key, 0, 2, 0)
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return
+
+
+class Host:
+    def __init__(self, root, trust_path=None):
+        self.cursor_task = None
+        self.touch = TouchInput()
+        self.root = root
+        self.pc = self.track = self.timer = None
+        self.loop = asyncio.get_event_loop()
+        self.active_id = self.channel = None
+        directory = Path(trust_path).parent if trust_path else Path(os.environ["LOCALAPPDATA"])/"NearScreen"
+        self.cfg=Preferences(directory)
+        self.paused=False
+        self.started=None
+        self.peer_name=""
+        self.qr_session=None
+        self.idle_state="等待连接"
+        self.metrics="FPS N/A   ·   分辨率 N/A   ·   码率 N/A   ·   RTT N/A   ·   丢包 N/A   ·   编码 N/A"
+        self.previous_stats=None
+        self.sender=None
+        self.sent_frames=0
+        with mss.MSS() as capture:self.monitors=list(capture.monitors[1:])
+        self.interfaces=[(ip.ip,ip.network_prefix) for adapter in ifaddr.get_adapters() for ip in adapter.ips if isinstance(ip.ip,str)]
+        self.networks=[ipaddress.ip_network(f"{ip}/{prefix}",strict=False) for ip,prefix in self.interfaces]
+        self.remember=tk.BooleanVar(master=root,value=False)
+        self.wan=tk.BooleanVar(master=root,value=True)
+        self.status=tk.StringVar(master=root,value="等待邀请")
+        self.pair=Pairing(lambda *args:self.ui.authorize(*args),self.qr_accept,self.audit)
+        self.trust=Trust(self.loop,self.accept,trust_path,self.pair,self.cfg)
+        self.ui=Dashboard(self)
+        self.generate()
+        self.monitor_task=self.loop.create_task(self.sample())
+        self.closing=False
+
+    def monitor_labels(self):
+        primary=next((m for m in self.monitors if m["left"]==0 and m["top"]==0),self.monitors[0])
+        return [f"主显示器 · {primary['width']}×{primary['height']}"]+[f"显示器 {i} · {m['width']}×{m['height']}" for i,m in enumerate(self.monitors,1)]
+
+    def audit(self,event):
+        directory=Path(self.cfg["logs"]) if self.cfg["logs"] else self.cfg.path.parent
+        try:
+            directory.mkdir(parents=True,exist_ok=True)
+            with (directory/"security.log").open("a",encoding="utf8") as out:
+                out.write(time.strftime("%Y-%m-%d %H:%M:%S")+"  "+event+"\n")
+        except OSError:pass
+
+    def show_log(self):
+        directory=Path(self.cfg["logs"]) if self.cfg["logs"] else self.cfg.path.parent
+        self.audit("查看安全日志")
+        w=customtkinter.CTkToplevel(self.root);w.title("安全日志");w.geometry("640x420")
+        box=customtkinter.CTkTextbox(w);box.pack(fill="both",expand=True,padx=10,pady=10)
+        try:
+            with (directory/"security.log").open("rb") as f:
+                f.seek(0,2);f.seek(max(0,f.tell()-65536))
+                text=f.read().decode("utf8",errors="replace")
+        except OSError:text="尚无可读日志"
+        box.insert("1.0",text);box.see("end");box.configure(state="disabled")
+
+    def setting(self,k,v):
+        if k=="startup":
+            cmd=subprocess.list2cmdline([sys.executable] if getattr(sys,"frozen",False) else [sys.executable,str(Path(__file__).resolve())])
+            with winreg.CreateKey(winreg.HKEY_CURRENT_USER,r"Software\Microsoft\Windows\CurrentVersion\Run") as key:
+                if v:winreg.SetValueEx(key,"NearScreen",0,winreg.REG_SZ,cmd)
+                else:
+                    try:winreg.DeleteValue(key,"NearScreen")
+                    except FileNotFoundError:pass
+        self.cfg[k]=v;self.cfg.save()
+        if k in ("lan","wan"):
+            self.stop("网络策略已更新，需重新连接");self.trust.close();self.generate()
+        if k=="automatic" and not v and self.active_id:self.stop("已关闭可信自动重连")
+        if k in ("quality","fps","cap","monitor") and self.track:
+            self.track.monitor=self.cfg["monitor"]
+            self.track.configure(v if k=="quality" else self.track.settings[0],min(self.cfg["cap"],v if k=="fps" else self.track.settings[1]))
+            if self.channel and self.channel.readyState=="open":
+                self.channel.send(json.dumps(dict(type="hostSettings",quality=self.track.settings[0],fps=self.track.settings[1])))
+        if k=="monitor":
+            for picker in self.ui.pickers:picker.set(self.monitor_labels()[v])
+        self.audit("设置已更新 "+k)
+
+    def network(self,values):
+        endpoint=urlparse(values["mqtt"])
+        if endpoint.scheme!="wss" or not endpoint.hostname or endpoint.username or endpoint.password or endpoint.query or endpoint.fragment:raise ValueError("MQTT 需要不带密码的 wss 地址")
+        _=endpoint.port
+        for k,prefixes in [("stun",("stun:",)),("turn",("turn:","turns:"))]:
+            if values[k] and not values[k].startswith(prefixes):raise ValueError(k+" 地址格式无效")
+            if values[k]:
+                from aiortc.rtcicetransport import parse_stun_turn_uri
+                parse_stun_turn_uri(values[k])
+        self.cfg.update(values);self.cfg.save();self.trust.close();self.generate();self.trust.refresh();self.audit("网络配置已保存")
+
+    def generate(self):
+        if self.paused or self.pc or not (self.cfg["lan"] or self.cfg["wan"]):
+            self.pair.cancel("连接暂停或已有会话");return
+        addresses=[ip for ip,_ in self.interfaces if not ip.startswith(("127.","169.254.","198.18."))]
+        self.idle_state="等待连接"
+        payload=self.pair.create(addresses[:4] if self.cfg["lan"] else [],self.cfg["mqtt"] if self.cfg["wan"] else "",self.cfg["stun"] if self.cfg["wan"] else "")
+        self.ui.new_qr(payload);self.trust.refresh()
+
+    async def qr_accept(self,offer,name,fingerprint,remember,sid):
+        if self.pair.id!=sid or self.paused or self.pc:return {"error":"会话已结束"}
+        answer=await self.accept(offer,qr=(name,fingerprint,remember,sid))
+        if self.pair.id!=sid or time.monotonic()>=self.pair.deadline:
+            if self.pc and self.qr_session==sid:self.stop("二维码已失效")
+            return {"error":"二维码已过期"}
+        return answer or {"error":"无法生成答复"}
+
+    def change_device(self,ident,changes):
+        self.trust.devices[ident].update(changes);self.trust.save();self.trust.refresh()
+        if self.active_id==ident and (changes.get("auto") is False or changes.get("cloud") is False):
+            self.stop("设备授权已更新")
+        self.refresh_list();self.audit("设备授权已更新")
+
+    def refresh_list(self):
+        if self.ui.selected=="设备":self.ui.devices()
+
+    def revoke(self,ident):
+        self.trust.remove(ident)
+        if self.active_id==ident:
+            if self.channel and self.channel.readyState=="open":self.channel.send(json.dumps(dict(type="revoked",id=ident)))
+            self.stop("已撤销授权")
+        self.refresh_list();self.audit("撤销设备授权")
+
+    def toggle_pause(self):
+        self.paused=not self.paused
+        if self.paused:self.pair.cancel("已暂停");self.stop("已停止共享")
+        else:self.generate()
+
+    def route(self):
+        if not self.pc or not self.pc.sctp:return None
+        transport=self.pc.sctp.transport.transport
+        pairs=transport._connection._nominated
+        pair=next(iter(pairs.values()),None)
+        if not pair:return None
+        a,b=pair.local_candidate,pair.remote_candidate
+        if "relay" in (a.type,b.type):return "TURN"
+        try:local=any(ipaddress.ip_address(b.host) in n for n in self.networks)
+        except ValueError:local=False
+        return "LAN" if local and a.type=="host" else "P2P"
+
+    def permitted(self):
+        route=self.route()
+        return bool(route and not self.paused and self.cfg["lan" if route=="LAN" else "wan"] and
+                    (route=="LAN" or not self.active_id or self.trust.devices.get(self.active_id,{}).get("cloud",False)))
+
+    async def sample(self):
+        while True:
+            await asyncio.sleep(1)
+            pc=self.pc
+            if not pc or pc.connectionState!="connected":continue
+            if not self.permitted():self.stop("当前路径已被安全策略禁止");continue
+            stats=await pc.getStats()
+            if pc is not self.pc:continue
+            out=next((s for s in stats.values() if s.type=="outbound-rtp" and s.kind=="video"),None)
+            remote=next((s for s in stats.values() if s.type=="remote-inbound-rtp" and s.kind=="video"),None)
+            if not out:continue
+            now=time.monotonic();old=self.previous_stats;self.previous_stats=now,out.bytesSent,self.sent_frames
+            if not old:continue
+            span=now-old[0]
+            encoder=getattr(self.sender,"_RTCRtpSender__encoder",None)
+            codec=getattr(encoder,"codec",None)
+            res=f"{codec.width}×{codec.height}" if codec else "N/A"
+            fmt=codec.name if codec else "N/A"
+            rtt=getattr(remote,"roundTripTime",None)
+            ms=f"{rtt*1000:.0f} ms" if rtt is not None else "N/A"
+            loss=f"{remote.fractionLost*100/256:.1f}%" if remote else "N/A"
+            self.metrics=f"{(self.sent_frames-old[2])/span:.1f} FPS   ·   {res}   ·   {(out.bytesSent-old[1])*8/span/1e6:.2f} Mbps\nRTT {ms}   ·   丢包 {loss}   ·   {fmt}"
+            if self.cfg["debug"]:self.audit("视频统计 "+self.metrics.replace("\n"," "))
+
+    def copy(self):
+        value = self.answer.get("1.0", "end").strip()
+        if value:
+            self.root.clipboard_clear()
+            self.root.clipboard_append(value)
+
+    def show_answer(self, value):
+        self.answer.configure(state="normal")
+        self.answer.delete("1.0", "end")
+        self.answer.insert("1.0", value)
+        self.answer.configure(state="disabled")
+
+    def stop(self, message):
+        self.touch.cancel()
+        if self.cursor_task:
+            self.cursor_task.cancel()
+            self.cursor_task=None
+        if self.pair.waiter and not self.pair.waiter.done():self.pair.cancel("已取消")
+        self.qr_session=None
+        if self.pc:self.audit("远控会话结束")
+        self.peer_name="";self.started=None;self.previous_stats=None;self.sent_frames=0
+        self.metrics="FPS N/A   ·   分辨率 N/A   ·   码率 N/A   ·   RTT N/A   ·   丢包 N/A   ·   编码 N/A"
+        self.idle_state="连接异常" if any(x in message for x in ("异常","失败","无法")) else "已停止共享"
+        old, self.pc = self.pc, None
+        self.active_id = self.channel = None
+        if getattr(self,"audio",None):
+            self.audio.stop()
+            self.audio=None
+        if self.timer:
+            self.timer.cancel()
+            self.timer = None
+        if self.track:
+            self.track.stop()
+            self.track = None
+        if old:
+            self.loop.create_task(old.close())
+        self.show_answer("")
+        self.grant.configure(state="normal")
+        self.status.set(message)
+
+    async def accept(self, invite=None, ident=None, qr=None):
+        if self.paused or not (self.cfg["lan"] or self.cfg["wan"]):return {"error":"电脑已暂停控制"}
+        if ident and (not self.cfg["automatic"] or not self.trust.devices.get(ident,{}).get("auto",True)):return {"error":"自动重连未授权"}
+        if not qr and self.pair.waiter and not self.pair.waiter.done():return {"error":"正在等待扫码授权"}
+
+        if self.pc and ident is not None and self.active_id == ident:
+            self.stop("可信任手机正在更新连接")
+        if self.pc:
+            return {"error":"电脑正在使用，请稍后重试"}
+        pc = None
+        try:
+            remember = qr[2] if qr else ident is None and self.remember.get()
+            cloud = self.cfg["wan"] and (bool(qr) or self.wan.get())
+            if invite is None:
+                raw = self.offer.get("1.0", "end").strip()
+                if len(raw) > 100000:
+                    raise ValueError("邀请太长")
+                invite = json.loads(raw)
+                self.remember.set(False)
+            if invite["type"] != "offer" or "a=fingerprint:" not in invite["sdp"]:
+                raise ValueError("需要有效的手机邀请")
+            if not qr:self.pair.cancel("会话进行中")
+            servers = [RTCIceServer(self.cfg["stun"])] if self.cfg["wan"] and self.cfg["stun"] and invite.get("stun",True) else []
+            if self.cfg["turn"] and self.cfg["wan"] and invite.get("stun",True):
+                servers.append(RTCIceServer(self.cfg["turn"],self.cfg["turn_user"],self.cfg["turn_pass"]))
+            self.peer_name=qr[0] if qr else self.trust.devices.get(ident,{}).get("name","Android")
+
+            pc = RTCPeerConnection(RTCConfiguration(iceServers=servers))
+            self.pc = pc
+            self.qr_session=qr[3] if qr else None
+            self.active_id = ident
+            self.grant.configure(state="disabled")
+            self.status.set("正在收集连接地址…")
+            self.track = Desktop()
+            self.track.monitor=self.cfg["monitor"]
+            self.track.configure(self.cfg["quality"],min(self.cfg["fps"],self.cfg["cap"]))
+            self.track.can_send=self.permitted
+            self.sender=pc.addTrack(self.track)
+            def report_audio(enabled, reason=""):
+                if self.pc is pc and self.channel and self.channel.readyState=="open":
+                    self.channel.send(json.dumps(dict(type="audioState",enabled=enabled,reason=reason)))
+            self.audio=None
+            if any(line.startswith("m=audio ") for line in invite["sdp"].splitlines()):
+                self.audio=OutputAudio(lambda: self.pc is pc and self.permitted() and self.cfg["audio"],report_audio)
+                pc.addTrack(self.audio)
+            # Count only successfully transported video RTP marker packets (one per frame).
+            transport=self.sender.transport
+            original_send=transport._send_rtp
+            ssrc=self.sender._ssrc
+            async def counted(packet):
+                await original_send(packet)
+                if pc is self.pc and len(packet)>=12 and packet[1]&128 and int.from_bytes(packet[8:12],"big")==ssrc:
+                    self.sent_frames+=1
+            transport._send_rtp=counted
+
+            @pc.on("connectionstatechange")
+            async def changed():
+                if self.pc is not pc:
+                    return
+                if pc.connectionState == "connected":
+                    if not self.permitted():
+                        self.stop("当前路径未授权");return
+                    self.started=time.monotonic()
+                    self.audit("连接已授权 · "+str(self.route()))
+                    if ident in self.trust.devices:
+                        self.trust.devices[ident]["last"]=int(time.time());self.trust.save()
+                    self.timer.cancel()
+                    name = self.trust.devices.get(self.active_id, {}).get("name", "本次授权的手机")
+                    self.status.set("正在共享主屏 · " + name)
+                elif pc.connectionState in ("failed", "closed"):
+                    self.stop("连接已结束，请重新配对")
+
+            @pc.on("datachannel")
+            def channel_ready(channel):
+                if channel.label != "control" or self.pc is not pc:
+                    channel.close()
+                    return
+                self.channel = channel
+                @channel.on("close")
+                def closed():
+                    if self.pc is pc:
+                        self.stop("手机已断开")
+                @channel.on("message")
+                def message(raw):
+                    nonlocal remember
+                    if self.pc is pc and pc.connectionState == "connected":
+                        if remember and isinstance(raw, str) and len(raw) <= 256:
+                            try:
+                                hello = json.loads(raw)
+                                if hello.get("type") == "hello":
+                                    name = str(hello.get("name") or "Android 手机")[:48]
+                                    ticket = self.trust.add(qr[0] if qr else name, cloud, qr[1] if qr else None)
+                                    self.active_id = ticket["id"]
+                                    remember = False
+                                    self.refresh_list()
+                                    channel.send(json.dumps(ticket))
+                                    return
+                            except (AttributeError, ValueError, OSError):
+                                pass
+                        if isinstance(raw,str) and len(raw)<=200:
+                            try:
+                                event=json.loads(raw)
+                            except ValueError:
+                                return
+                            if not isinstance(event,dict) or not self.permitted():return
+                            kind=event.get("type")
+                            if not isinstance(kind,str):return
+                            device=self.trust.devices.get(self.active_id,{})
+                            if kind=="hello" and not qr and not ident:self.peer_name=str(event.get("name","Android"))[:48]
+                            if kind=="watchCursor":
+                                if self.cursor_task:self.cursor_task.cancel()
+                                self.cursor_task=None
+                                if event.get("enabled") is True:
+                                    self.cursor_task=self.loop.create_task(share_cursor(channel,
+                                        lambda:self.pc is pc and self.permitted(),lambda:self.track.bounds))
+                                return
+                            if kind=="railCapabilities":
+                                channel.send(json.dumps({"type":"railCapabilities","shell":True,"pointer":True,"tablet":self.touch.available,"audio":bool(self.audio)}))
+                                return
+                            if kind=="tablet":
+                                if self.cfg["mouse"] and device.get("mouse",True):
+                                    self.touch.apply(event,self.track.bounds)
+                                else:self.touch.cancel()
+                                return
+                            if kind=="audioToggle":
+                                enabled=event.get("enabled") is True and self.cfg["audio"] and bool(self.audio)
+                                if self.audio:self.audio.enabled=enabled
+                                report_audio(enabled,"请在电脑安全页允许共享系统声音" if event.get("enabled") and not enabled else "")
+                                return
+                            if (kind in ("enter","esc","backspace","leftArrow","rightArrow","upArrow","downArrow","space") or kind in SHELL_SHORTCUTS) and not (self.cfg["keyboard"] and device.get("keyboard",True)):return
+                            if kind in ("click","right","up","down","move") and not (self.cfg["mouse"] and device.get("mouse",True)):return
+                            if kind=="streamSettings" and event.get("inherit") is True:
+                                channel.send(json.dumps(dict(type="hostSettings",quality=self.track.settings[0],fps=self.track.settings[1])))
+                                return
+                            if kind=="streamSettings":
+                                if type(event.get("fps")) is not int:return
+                                wanted=event["fps"];event["fps"]=min(wanted,self.cfg["cap"])
+                                if self.track.configure(event.get("quality"),event.get("fps")):
+                                    channel.send(json.dumps(dict(type="streamApplied",quality=event["quality"],fps=event["fps"],requested=wanted)))
+                                return
+                        handle_input(raw,self.track.bounds)
+
+            self.timer = self.loop.call_later(180, self.stop, "配对已过期，请重新生成邀请")
+            await pc.setRemoteDescription(RTCSessionDescription(invite["sdp"], "offer"))
+            if "vp8/90000" in invite["sdp"].lower():
+                codecs = RTCRtpSender.getCapabilities("video").codecs
+                for transceiver in pc.getTransceivers():
+                    if transceiver.kind == "video":
+                        transceiver.setCodecPreferences([c for c in codecs if c.mimeType.lower() in ("video/vp8","video/rtx")])
+            await pc.setLocalDescription(await pc.createAnswer())
+            if self.pc is pc:
+                result = {"type": "answer", "sdp": pc.localDescription.sdp}
+                if qr:return result
+                if ident is not None:
+                    self.status.set("可信任手机正在重连 · " + self.trust.devices[ident]["name"])
+                    return result
+                self.show_answer(json.dumps(result, separators=(",", ":")))
+                self.status.set("将答复私发回手机，在手机上点「连接电脑」。邀请 3 分钟有效。")
+        except Exception as error:
+            if self.pc is pc:
+                self.stop("无法使用该邀请：" + str(error)[:120])
+
+    def quit(self):
+        if self.closing:return
+        self.closing=True
+        self.pair.cancel()
+        self.monitor_task.cancel()
+        if self.ui.tick_job:self.root.after_cancel(self.ui.tick_job)
+        if self.ui.tray:self.ui.tray.stop()
+        self.stop("已结束")
+        self.trust.close()
+        self.loop.stop()
+
+
+if __name__ == "__main__":
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateMutexW.restype = ctypes.c_void_p
+    mutex = kernel.CreateMutexW(None, False, "Local\\NearScreenHost11")
+    if ctypes.get_last_error() == 183:
+        ctypes.windll.user32.MessageBoxW(None, "近屏电脑端已运行。", "近屏", 0)
+        raise SystemExit
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+    root = customtkinter.CTk()
+    host = Host(root)
+    host.ui.start_tray()
+    def pump_ui():
+        root.update()
+        loop.call_later(0.015, pump_ui)
+    loop.call_soon(pump_ui)
+    loop.run_forever()
+    pending = asyncio.all_tasks(loop)
+    if pending:
+        loop.run_until_complete(asyncio.wait(pending, timeout=2))
+    root.destroy()
+    loop.close()
