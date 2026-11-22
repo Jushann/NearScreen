@@ -27,6 +27,7 @@ from aiortc.codecs import vpx
 from aiortc.mediastreams import MediaStreamError
 
 from aiortc import RTCConfiguration, RTCIceServer, RTCPeerConnection, RTCSessionDescription, VideoStreamTrack
+from av.video.reformatter import VideoReformatter
 from av import VideoFrame
 from aiortc import RTCRtpSender
 from trusted import Trust
@@ -52,6 +53,11 @@ class Desktop(VideoStreamTrack):
         self.settings = ("720p", 30)
         self.worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="desktop-capture")
         self.capture = None
+        self.camera = None
+        self.geometry = None
+        self.pending = None
+        self.converter = VideoReformatter()
+        self.capture_method = "GDI"
         self.monitor = 0
         self.bounds = None
         self.can_send = None
@@ -65,6 +71,46 @@ class Desktop(VideoStreamTrack):
         self.settings = quality, fps
         return True
 
+    def grab_pixels(self, monitor):
+        geometry = tuple(monitor[k] for k in ("left","top","width","height"))
+        if self.geometry != geometry:
+            self.release_camera()
+            self.geometry = geometry
+            try:
+                import dxcam
+                # Match desktop coordinates across adapters, including negative origins.
+                # The output descriptors come from the pinned DXcam 0.3 factory.
+                for device, outputs in enumerate(getattr(dxcam, "__factory").outputs):
+                    for index, output in enumerate(outputs):
+                        output.update_desc()
+                        rect = output.desc.DesktopCoordinates
+                        if output.attached_to_desktop and geometry == (rect.left,rect.top,rect.right-rect.left,rect.bottom-rect.top):
+                            self.camera = dxcam.create(device_idx=device,output_idx=index,
+                                output_color="BGRA",processor_backend="numpy")
+                            break
+                    if self.camera is not None:break
+            except Exception:
+                self.release_camera()
+        if self.camera is not None:
+            try:
+                pixels = self.camera.grab(copy=False,new_frame_only=False)
+                if pixels is not None and pixels.shape[:2] == (geometry[3],geometry[2]):
+                    self.capture_method = "DXGI"
+                    return pixels
+                if pixels is not None:self.release_camera()
+            except Exception:
+                self.release_camera()
+        self.capture_method = "GDI"
+        return np.asarray(self.capture.grab(monitor))
+
+    def release_camera(self):
+        if self.camera is not None:
+            camera,self.camera=self.camera,None
+            try:
+                camera.release()
+            except OSError:
+                pass
+
     def read_frame(self):
         quality, fps = self.settings
         delay = self.last + 1 / fps - time.perf_counter()
@@ -77,7 +123,7 @@ class Desktop(VideoStreamTrack):
         primary = next((m for m in monitors if m["left"] == 0 and m["top"] == 0), monitors[0])
         chosen = monitors[self.monitor-1] if 0 < self.monitor <= len(monitors) else primary
         self.bounds = chosen
-        pixels = np.asarray(self.capture.grab(chosen))
+        pixels = self.grab_pixels(chosen)
         frame = VideoFrame.from_numpy_buffer(pixels, format="bgra")
         short_side = min(frame.width, frame.height)
         short_limit=HEIGHTS[quality]
@@ -85,7 +131,7 @@ class Desktop(VideoStreamTrack):
         scale=min(1,short_limit/short_side,long_limit/max(frame.width,frame.height)) if short_limit else 1
         width = max(2, round(frame.width * scale / 2) * 2)
         height = max(2, round(frame.height * scale / 2) * 2)
-        frame = frame.reformat(width=width, height=height, format="yuv420p")
+        frame = self.converter.reformat(frame,width=width,height=height,format="yuv420p",threads=4)
         self.output_size = width,height
         frame.pts = round((self.last - self.origin) * 90000)
         frame.time_base = Fraction(1, 90000)
@@ -96,15 +142,27 @@ class Desktop(VideoStreamTrack):
             raise MediaStreamError
         if self.readyState != "live":
             raise MediaStreamError
-        return await asyncio.get_running_loop().run_in_executor(self.worker, self.read_frame)
+        loop = asyncio.get_running_loop()
+        if self.pending is None:
+            self.pending = loop.run_in_executor(self.worker,self.read_frame)
+        frame = await self.pending
+        if self.readyState != "live" or (self.can_send and not self.can_send()):
+            raise MediaStreamError
+        # Overlap the next capture with encoding, without accumulating stale frames.
+        self.pending = loop.run_in_executor(self.worker,self.read_frame)
+        return frame
 
     def close_capture(self):
+        self.release_camera()
         if self.capture:
             self.capture.close()
 
     def stop(self):
         if self.readyState == "live":
             super().stop()
+            if self.pending is not None:
+                self.pending.cancel()
+                self.pending=None
             self.worker.submit(self.close_capture)
             self.worker.shutdown(wait=False)
 
@@ -311,7 +369,7 @@ class Host:
             rtt=getattr(remote,"roundTripTime",None)
             ms=f"{rtt*1000:.0f} ms" if rtt is not None else "N/A"
             loss=f"{remote.fractionLost*100/256:.1f}%" if remote else "N/A"
-            self.metrics=f"{(self.sent_frames-old[2])/span:.1f} FPS   ·   {res}   ·   {(out.bytesSent-old[1])*8/span/1e6:.2f} Mbps\nRTT {ms}   ·   丢包 {loss}   ·   {fmt}"
+            self.metrics=f"{(self.sent_frames-old[2])/span:.1f} FPS   ·   {res}   ·   {(out.bytesSent-old[1])*8/span/1e6:.2f} Mbps\nRTT {ms}   ·   丢包 {loss}   ·   {fmt} / {self.track.capture_method}"
             if self.cfg["debug"]:self.audit("视频统计 "+self.metrics.replace("\n"," "))
 
     def copy(self):

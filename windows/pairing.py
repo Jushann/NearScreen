@@ -41,7 +41,7 @@ class Pairing:
         self.deadline = time.monotonic()+120
         self.state = "等待扫描"
         return PREFIX+json.dumps(dict(i=self.id,k=enc(point(self.private.public_key())),
-            e=int(time.time())+120,h=hosts,m=broker,s=stun),separators=(",",":"))
+            e=int(time.time())+120,h=hosts,m=broker,s=stun,guest=True),separators=(",",":"))
 
     def tick(self):
         if self.id and time.monotonic() >= self.deadline:
@@ -68,6 +68,8 @@ class Pairing:
             public(ident).verify(utils.encode_dss_signature(int.from_bytes(sig[:32],"big"),
                 int.from_bytes(sig[32:],"big")),body,ec.ECDSA(hashes.SHA256()))
             request=json.loads(body)
+            guest=request.get("guest",False)
+            if type(guest) is not bool:return
             offer=request["offer"]
             if request["id"]!=sid or offer["type"]!="offer" or "a=fingerprint:sha-256 " not in offer["sdp"]:
                 return
@@ -82,14 +84,15 @@ class Pairing:
         self.waiter=waiter
         self.audit("收到扫码请求")
         try:
-            self.approve(name,fingerprint,code,waiter)
+            self.approve(name,fingerprint,code,waiter,guest)
             permission=await asyncio.wait_for(waiter,max(.01,self.deadline-time.monotonic()))
             if permission is None or sid!=self.id or time.monotonic()>=self.deadline:
                 self.audit("扫码请求被拒绝或已失效")
                 reply={"error":"电脑已拒绝或配对已失效"}
             else:
                 self.state="正在协商"
-                reply=await self.connect(offer,name,fingerprint,permission,sid)
+                reply=await self.connect(offer,name,fingerprint,False if guest else permission,sid)
+                if guest:reply=dict(reply,guest=True)
             nonce=secrets.token_bytes(12)
             encrypted=cipher.encrypt(nonce,json.dumps(reply).encode(),aad+b"out")
             return json.dumps(dict(id=sid,body=enc(nonce+encrypted))).encode()

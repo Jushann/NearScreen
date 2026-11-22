@@ -1,15 +1,22 @@
 'use strict';
 let cameraStream=null,scanGeneration=0,scanFrame=0;
+let scanAsGuest=false;
+const guestPeers=new WeakSet();
 function stopScan(){
   ++scanGeneration;
   cancelAnimationFrame(scanFrame);
   if(cameraStream)cameraStream.getTracks().forEach(t=>t.stop());
   cameraStream=null;el('camera').srcObject=null;el('scanner').hidden=true;
 }
-function cameraDenied(){stopScan();status('相机权限未获准，可在应用权限中开启或使用手动配对');}
+function scanStatus(message){
+  if(scanAsGuest && !el('guest').hidden)el('guestStatus').textContent=message;
+  else status(message);
+}
+function cameraDenied(){stopScan();scanStatus('相机权限未获准，可在应用权限中开启或使用手动配对');}
 async function beginScan(){
   stopScan();
-  const generation=scanGeneration;
+  const generation=scanGeneration,guest=scanAsGuest;
+  if(el(guest?'guest':'home').hidden)return;
   try{
     const stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1280}},audio:false});
     if(generation!==scanGeneration){stream.getTracks().forEach(t=>t.stop());return;}
@@ -27,14 +34,14 @@ async function beginScan(){
         if(!found && window.Near && Near.decodeQR){
           found=Near.decodeQR(canvas.toDataURL('image/jpeg',.85).split(',')[1]);
         }
-        if(found){stopScan();scanned(found);return;}
+        if(found){stopScan();scanned(found,guest);return;}
       }
       scanFrame=requestAnimationFrame(frame);
     }
     scanFrame=requestAnimationFrame(frame);
-  }catch(e){stopScan();status('无法打开相机：'+e.message);}
+  }catch(e){stopScan();scanStatus('无法打开相机：'+e.message);}
 }
-function scanned(value){
+function scanned(value,guest=false){
   try{
     if(!value.startsWith('nearscreen:1:') || value.length>1500)throw Error('二维码格式或版本不支持');
     const q=JSON.parse(value.slice(13));
@@ -43,10 +50,19 @@ function scanned(value){
        !Number.isInteger(q.e) || q.e<Date.now()/1000 || q.e>Date.now()/1000+180)throw Error('二维码已失效或格式错误');
     if(q.m && new URL(q.m).protocol!=='wss:')throw Error('需要加密的信令地址');
     if(q.s && !/^stun:[^\s]+$/.test(q.s))throw Error('无效的 STUN 地址');
-    start({id:q.i,name:'扫码电脑',hosts:q.h,cloud:!!q.m,mqtt:q.m,stun:q.s,qr:q},'qr');
-  }catch(e){status(e.message);}
+    if(guest && q.guest!==true)throw Error('请更新电脑端以使用访客协助');
+    start({guest,id:q.i,name:'扫码电脑',hosts:q.h,cloud:!!q.m,mqtt:q.m,stun:q.s,qr:q},'qr');
+  }catch(e){scanStatus(e.message);}
 }
-el('scan').onclick=()=>{if(window.Near && Near.scanCamera)Near.scanCamera();else beginScan();};
+function requestScan(guest){
+  stopScan();scanAsGuest=guest;
+  if(guest && pc){scanStatus('请先结束当前连接。');return;}
+  const container=guest?el('guestCard'):el('scan').parentElement;
+  container.append(el('scanner'));scanStatus('正在打开相机…');
+  if(window.Near && Near.scanCamera)Near.scanCamera();else beginScan();
+}
+el('scan').onclick=()=>requestScan(false);
+el('guestScan').onclick=()=>requestScan(true);
 el('cancelScan').onclick=stopScan;
 document.addEventListener('visibilitychange',()=>{if(document.hidden)stopScan();});
 
@@ -74,8 +90,8 @@ async function qrAnswer(d,offer,peer){
   const tag=new Uint8Array(39);tag.set(key);tag.set(encoder.encode('compare'),32);
   const code=String(new DataView(await subtle.digest('SHA-256',tag)).getUint32(0)%1000000).padStart(6,'0');
   const cipher=await subtle.importKey('raw',key,'AES-GCM',false,['encrypt','decrypt']);
-  const identity=await deviceIdentity();
-  const signed=encoder.encode(JSON.stringify({id:q.i,name:window.Near?Near.model():'Android',offer}));
+  const identity=d.guest?await subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},false,['sign','verify']):await deviceIdentity();
+  const signed=encoder.encode(JSON.stringify({id:q.i,guest:d.guest===true,name:window.Near?Near.model():'Android',offer}));
   const signature=await subtle.sign({name:'ECDSA',hash:'SHA-256'},identity.privateKey,signed);
   const data=encoder.encode(JSON.stringify({signed:encode64(signed),identity:encode64(new Uint8Array(await subtle.exportKey('raw',identity.publicKey))),signature:encode64(new Uint8Array(signature))}));
   const iv=crypto.getRandomValues(new Uint8Array(12)),aad='QR1/'+q.i+'/';
@@ -85,7 +101,9 @@ async function qrAnswer(d,offer,peer){
   const read=async raw=>{
     const x=JSON.parse(raw);if(x.id!==q.i)throw Error('会话不匹配');
     const body=decode64(x.body);
-    return JSON.parse(decoder.decode(await subtle.decrypt({name:'AES-GCM',iv:body.slice(0,12),additionalData:encoder.encode(aad+'out')},cipher,body.slice(12))));
+    const answer=JSON.parse(decoder.decode(await subtle.decrypt({name:'AES-GCM',iv:body.slice(0,12),additionalData:encoder.encode(aad+'out')},cipher,body.slice(12))));
+    if(d.guest && !answer.error && answer.guest!==true)throw Error('电脑没有确认访客模式');
+    return answer;
   };
   if(pc!==peer)throw Error('已取消');
   status('请在电脑核对 '+code+'，再允许本次连接');

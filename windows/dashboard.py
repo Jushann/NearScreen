@@ -234,14 +234,14 @@ class Dashboard:
         try:self.h.network({k:e.get().strip() for k,e in self.entries.items()})
         except (ValueError,OSError) as e:self.dialog("保存失败",str(e));return
         self.dialog("网络配置","新连接使用新配置。更换 MQTT 后请重新配对。")
-    def authorize(self,name,identity,code,future):
+    def authorize(self,name,identity,code,future,guest=False):
         h=self.h
         if h.pc or h.paused or self.prompt is not None:future.set_result(None);return
-        self.open();w=c.CTkToplevel(self.root,fg_color=BG);self.prompt=w;w.title("新设备请求远程控制");w.transient(self.root);w.geometry("455x365")
+        self.open();w=c.CTkToplevel(self.root,fg_color=BG);self.prompt=w;w.title("访客请求临时协助" if guest else "新设备请求远程控制");w.transient(self.root);w.geometry("455x365")
         w.grab_set();w.lift()
         self.label(w,"▣  "+name,20).pack(anchor="w",padx=24,pady=(20,5))
         known=any(v.get("fingerprint")==identity for v in h.trust.devices.values())
-        self.label(w,("已识别设备" if known else "首次连接")+"  ·  "+stamp(__import__("time").time()),13,MUTED).pack(anchor="w",padx=24)
+        self.label(w,("访客协助" if guest else "已识别设备" if known else "首次连接")+"  ·  "+stamp(__import__("time").time()),13,MUTED).pack(anchor="w",padx=24)
         self.label(w,"设备指纹  "+identity[:16],13,MUTED).pack(anchor="w",padx=24)
         self.label(w,"手机核对码   "+code,20,GREEN).pack(anchor="w",padx=24,pady=8)
         self.label(w,"请求观看屏幕及控制鼠标、键盘",14).pack(anchor="w",padx=24)
@@ -249,7 +249,8 @@ class Dashboard:
         def done(value):
             if not future.done():future.set_result(value)
         c.CTkCheckBox(w,text="已核对手机上的六位数字",variable=checked,command=lambda:allow.configure(state="normal" if checked.get() else "disabled")).pack(anchor="w",padx=24,pady=(12,4))
-        c.CTkCheckBox(w,text="信任此设备，以后按授权策略自动重连",variable=keep).pack(anchor="w",padx=24,pady=4)
+        if guest:self.label(w,"仅本次有效，断开后需要重新扫码授权。",13,MUTED).pack(anchor="w",padx=24,pady=4)
+        else:c.CTkCheckBox(w,text="信任此设备，以后按授权策略自动重连",variable=keep).pack(anchor="w",padx=24,pady=4)
         row=self.row(w);self.btn(row,"拒绝连接",lambda:done(None),FIELD).pack(side="left")
         allow=self.btn(row,"允许本次连接",lambda:done(keep.get()) if checked.get() else None);allow.configure(state="disabled");allow.pack(side="right")
         w.protocol("WM_DELETE_WINDOW",lambda:done(None))

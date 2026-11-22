@@ -35,6 +35,7 @@ async function renderDevices(){
   return rows;
 }
 async function handleTrustMessage(raw,peer){
+  if(guestPeers.has(peer))return;
   const m=JSON.parse(raw);
   if(m.type==='revoked' && m.id===currentDevice){
     await dbOp('readwrite',s=>s.delete(m.id));await renderDevices();return;
