@@ -1,15 +1,15 @@
-const inputActions=new Set(['tablet','click','right','move','up','down','enter','backspace','esc','desktop','taskView','keyboardPanel','leftArrow','rightArrow','upArrow','downArrow','space']);
+const inputActions=new Set(['keyStroke','imeText','leftPress','leftRelease','tablet','click','right','move','up','down','enter','backspace','esc','desktop','taskView','keyboardPanel','leftArrow','rightArrow','upArrow','downArrow','space']);
 let advanced=false,audioCap=false,audioOn=false,viewOnly=false,pointerMode=false,showButtons=false;
 let tabletMode=false,tabletCap=false,virtualMouse=false;
 const contacts=new Map();
-let holdTimer=null;
+let holdTimer=null, dragCap=false, heldLeft=null;
 let cursorX=.5,cursorY=.5,gesture=null,pageName='';
 const inFull=()=>document.body.classList.contains('immersive');
 const groups=['画质','屏幕','外设','安全','工具','更多','系统快捷操作'];
 function notice(text){el('drawerNote').textContent=text;}
 function resetOptions(){
   clearCursor();stopContacts();tabletMode=tabletCap=virtualMouse=false;
-  advanced=audioCap=audioOn=viewOnly=pointerMode=showButtons=false;
+  dragCap=advanced=audioCap=audioOn=viewOnly=pointerMode=showButtons=false;
   gesture=null;cursorX=cursorY=.5;
   el('soundOut').muted=true;el('soundOut').srcObject=null;
   closeDrawer();syncOverlay();
@@ -19,6 +19,7 @@ function closeDrawer(){
   notice('');pageName='';
 }
 function backFromFullscreen(){
+  if(!kbPanel.hidden){kbClose();return;}
   if(!el('drawer').hidden){if(pageName)openPage('');else closeDrawer();}
   else fullControl(false);
 }
@@ -50,7 +51,7 @@ function row(parent,text){
 }
 function updateOptions(){if(!el('drawer').hidden)openPage(pageName);}
 function toggleView(){
-  stopContacts();viewOnly=!viewOnly;gesture=null;syncOverlay();updateOptions();
+  stopContacts();viewOnly=!viewOnly;gesture=null;renderRail();syncOverlay();updateOptions();
 }
 function changeMode(pointer){
   stopContacts();pointerMode=pointer;gesture=null;syncOverlay();updateOptions();
@@ -66,7 +67,7 @@ function openPage(name){
   if(name)button(body,'‹  返回操作',()=>openPage(''));
   if(!name){
     const quick=document.createElement('div');quick.className='quickOps';body.append(quick);
-    button(quick,'退出远控',()=>openPage('结束会话'));
+    button(quick,'退出远控',()=>openPage('退出远控'));
     button(quick,'旋转屏幕',()=>Near.flipScreen(),undefined,!window.Near);
     button(quick,'声音',()=>{
       if(!audioCap){notice('电脑端未提供系统声音，请更新共享端');return;}
@@ -102,9 +103,11 @@ function openPage(name){
       const parent=i===groups.length-1?group(body,'controlGroup settingsLinks'):links;
       const entry=button(parent,g,()=>openPage(g));addIcon(entry,['image','screen','usb','shield','tools','more','grid'][i]);
     });
-  }else if(name==='结束会话'){
-    row(body,'结束后需要重新连接电脑。');
-    button(body,'确认退出远控',()=>reset('已结束远程控制'));
+  }else if(name==='退出远控'){
+    button(body,'退出到连接',()=>{fullControl(false);tab('home');});
+    row(body,'保留连接，继续预览电脑画面。');
+    button(body,'退出到设备',()=>{suspendAutoReconnect=true;reset('已结束远程控制');tab('library');});
+    row(body,'断开本次会话并返回设备列表。');
   }else if(name==='画质'){
     for(const id of ['quality','fps']){
       const wrap=document.createElement('label');wrap.textContent=id==='quality'?'分辨率':'目标帧率';body.append(wrap);
@@ -218,14 +221,18 @@ surface.addEventListener('pointerup',e=>{
 const pointerSurface=el('pointerSurface');
 pointerSurface.onpointerdown=e=>{
   if(gesture || e.button!==0 || viewOnly)return;
-  e.preventDefault();gesture={id:e.pointerId,x:e.clientX,y:e.clientY,distance:0,buttonUsed:false};
+  e.preventDefault();gesture={id:e.pointerId,x:e.clientX,y:e.clientY,distance:0,buttonUsed:heldLeft!==null};
   pointerSurface.setPointerCapture(e.pointerId);
 };
 pointerSurface.onpointermove=e=>{
   if(!gesture||gesture.id!==e.pointerId)return;
+  gesture.distance+=Math.abs(e.clientX-gesture.x)+Math.abs(e.clientY-gesture.y);
+  movePointer(e,gesture);
+};
+function movePointer(e,origin){
   const b=videoBounds();if(!b)return;
-  const dx=e.clientX-gesture.x,dy=e.clientY-gesture.y;
-  gesture.x=e.clientX;gesture.y=e.clientY;gesture.distance+=Math.abs(dx)+Math.abs(dy);
+  const dx=e.clientX-origin.x,dy=e.clientY-origin.y;
+  origin.x=e.clientX;origin.y=e.clientY;
   cursorX=Math.max(0,Math.min(1,cursorX+dx/b.w));cursorY=Math.max(0,Math.min(1,cursorY+dy/b.h));
   syncOverlay();if(advanced)send({type:'move',x:cursorX,y:cursorY});
 };
@@ -238,6 +245,7 @@ pointerSurface.onlostpointercapture=pointerSurface.onpointercancel=e=>{
   if(gesture?.id===e.pointerId)gesture=null;
 };
 function stopContacts(){
+  releaseLeft();
   if(contacts.size)send({type:'tablet',phase:'cancel'});
   contacts.clear();clearInterval(holdTimer);holdTimer=null;gesture=null;
 }
@@ -275,8 +283,26 @@ function pressMouseButton(e){
 mousePad.onpointerdown=e=>{
   if(e.button!==0)return;
   e.preventDefault();
-  pressMouseButton(e);
+  if(dragCap && e.target.closest('button')?.dataset.click==='click' && inFull() && pointerMode && showButtons && !viewOnly){
+    if(heldLeft)return;
+    heldLeft={id:e.pointerId,x:e.clientX,y:e.clientY};
+    if(gesture)gesture.buttonUsed=true;
+    mousePad.setPointerCapture(e.pointerId);
+    send({type:'leftPress',x:cursorX,y:cursorY});
+  }else pressMouseButton(e);
 };
+mousePad.onpointermove=e=>{
+  if(heldLeft?.id===e.pointerId && !gesture)movePointer(e,heldLeft);
+  else if(heldLeft?.id===e.pointerId){heldLeft.x=e.clientX;heldLeft.y=e.clientY;}
+};
+function releaseLeft(e){
+  if(!heldLeft || (e && heldLeft.id!==e.pointerId))return;
+  heldLeft=null;
+  send({type:'leftRelease'});
+}
+mousePad.onpointerup=mousePad.onpointercancel=mousePad.onlostpointercapture=releaseLeft;
+window.addEventListener('blur',()=>releaseLeft());
+mousePad.oncontextmenu=e=>e.preventDefault();
 mousePad.onclick=e=>{
   // Keyboard and accessibility activation have no preceding pointer press.
   if(e.detail===0 && !e.pointerType)pressMouseButton(e);

@@ -12,8 +12,12 @@ import org.json.*;
 
 public final class Controller extends Activity {
     private WebView page;
+    private ValueCallback<android.net.Uri[]> fileChoice;
+    private String pendingDownload;
     private android.widget.FrameLayout frame;
     private boolean immersive, darkSurface;
+    private boolean toolsPageOpen, deviceDetailOpen;
+    private final java.util.concurrent.atomic.AtomicBoolean probing=new java.util.concurrent.atomic.AtomicBoolean();
     private static final String HOME = "https://appassets.androidplatform.net/index.html";
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -36,6 +40,16 @@ public final class Controller extends Activity {
         page.getSettings().setMediaPlaybackRequiresUserGesture(false);
         page.setKeepScreenOn(true);
         page.setWebChromeClient(new WebChromeClient(){
+            @Override public boolean onShowFileChooser(WebView v, ValueCallback<android.net.Uri[]> cb, FileChooserParams params){
+                if(fileChoice!=null)fileChoice.onReceiveValue(null);
+                fileChoice=cb;
+                android.content.Intent pick=new android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT)
+                    .addCategory(android.content.Intent.CATEGORY_OPENABLE).setType("*/*");
+                try{startActivityForResult(pick,21);}catch(android.content.ActivityNotFoundException ex){
+                    fileChoice=null;cb.onReceiveValue(null);
+                }
+                return true;
+            }
             @Override public void onPermissionRequest(PermissionRequest r){
                 if("https://appassets.androidplatform.net".equals(r.getOrigin().toString().replaceAll("/$","")) &&
                     checkSelfPermission(android.Manifest.permission.CAMERA)==android.content.pm.PackageManager.PERMISSION_GRANTED &&
@@ -49,7 +63,7 @@ public final class Controller extends Activity {
             @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
                 String url = r.getUrl().toString();
                 String name = r.getUrl().getLastPathSegment();
-                if (HOME.equals(url) || (("paho.js".equals(name) || "trust.js".equals(name) || "qr.js".equals(name) || "jsQR.js".equals(name) || "operations.js".equals(name))
+                if (HOME.equals(url) || (("paho.js".equals(name) || "trust.js".equals(name) || "qr.js".equals(name) || "jsQR.js".equals(name) || "operations.js".equals(name) || "preview.js".equals(name) || "keyboard.js".equals(name))
                     && url.equals("https://appassets.androidplatform.net/" + name))) {
                     try { return new WebResourceResponse(name.endsWith(".js") ? "application/javascript" : "text/html", "utf-8", getAssets().open(name)); }
                     catch (IOException e) { throw new IllegalStateException(e); }
@@ -78,6 +92,66 @@ public final class Controller extends Activity {
         getWindow().getDecorView().setSystemUiVisibility(flags);
     }
     public final class LocalLink {
+        @JavascriptInterface public void streamRefreshRate(int fps) {
+            if (fps != 0 && (fps < 30 || fps > 240)) return;
+            runOnUiThread(() -> {
+                android.view.Display display = getWindowManager().getDefaultDisplay();
+                android.view.Display.Mode current = display.getMode();
+                float best = 0;
+                if (fps > 0) {
+                    for (android.view.Display.Mode mode : display.getSupportedModes()) {
+                        if (mode.getPhysicalWidth() != current.getPhysicalWidth()
+                                || mode.getPhysicalHeight() != current.getPhysicalHeight()) continue;
+                        float rate = mode.getRefreshRate();
+                        if (best < fps - 0.5f ? rate > best : rate >= fps - 0.5f && rate < best)
+                            best = rate;
+                    }
+                }
+                android.view.WindowManager.LayoutParams layout = getWindow().getAttributes();
+                if (layout.preferredRefreshRate != best) {
+                    layout.preferredRefreshRate = best;
+                    getWindow().setAttributes(layout);
+                }
+            });
+        }
+        @JavascriptInterface public void deviceDetail(boolean open){runOnUiThread(()->deviceDetailOpen=open);}
+        @JavascriptInterface public void probeDevices(String ids){
+            if(ids.length()>65536 || !probing.compareAndSet(false,true))return;
+            new Thread(()->{
+                java.util.HashSet<String> requested=new java.util.HashSet<>(), found=new java.util.HashSet<>();
+                try(DatagramSocket sock=new DatagramSocket()){
+                    sock.setBroadcast(true);
+                    JSONArray list=new JSONArray(ids);
+                    for(int i=0;i<list.length();i++){
+                        String id=list.optString(i);
+                        if(!id.matches("[0-9a-f]{32}"))continue;
+                        requested.add(id);
+                        byte[] query=("NS1"+id).getBytes(StandardCharsets.US_ASCII);
+                        sock.send(new DatagramPacket(query,query.length,InetAddress.getByName("255.255.255.255"),43729));
+                    }
+                    long end=android.os.SystemClock.elapsedRealtime()+800;
+                    while(found.size()<requested.size()){
+                        long remaining=end-android.os.SystemClock.elapsedRealtime();
+                        if(remaining<=0)break;
+                        sock.setSoTimeout((int)remaining);
+                        DatagramPacket reply=new DatagramPacket(new byte[64],64);sock.receive(reply);
+                        String value=new String(reply.getData(),0,reply.getLength(),StandardCharsets.US_ASCII);
+                        if(value.startsWith("NS1") && requested.contains(value.substring(3)))found.add(value.substring(3));
+                    }
+                }catch(IOException|JSONException ignored){}finally{probing.set(false);}
+                String script="devicePresence("+new JSONArray(found)+")";
+                runOnUiThread(()->{if(!isDestroyed())page.evaluateJavascript(script,null);});
+            },"near-device-list").start();
+        }
+        @JavascriptInterface public void toolsPage(boolean open){runOnUiThread(()->toolsPageOpen=open);}
+        @JavascriptInterface public void showPhoneKeyboard(){
+            runOnUiThread(()->{
+                if(!immersive||isFinishing()||isDestroyed())return;
+                page.requestFocus();
+                ((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE))
+                    .showSoftInput(page,android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+            });
+        }
         @JavascriptInterface public boolean systemDark(){return systemNight();}
         @JavascriptInterface public void themeSurface(boolean dark){runOnUiThread(()->{darkSurface=dark;updateSurface();});}
         @JavascriptInterface public void fullScreen(boolean enable) {
@@ -139,6 +213,19 @@ public final class Controller extends Activity {
                 else requestPermissions(new String[]{android.Manifest.permission.CAMERA},17);
             });
         }
+        @JavascriptInterface public void saveTransfer(String name,String data){
+            if(data.length()>11184812)return;
+            runOnUiThread(()->{
+                if(pendingDownload!=null)return;
+                pendingDownload=data;
+                android.content.Intent pick=new android.content.Intent(android.content.Intent.ACTION_CREATE_DOCUMENT)
+                    .addCategory(android.content.Intent.CATEGORY_OPENABLE).setType("application/octet-stream")
+                    .putExtra(android.content.Intent.EXTRA_TITLE,new File(name).getName());
+                try{startActivityForResult(pick,22);}catch(android.content.ActivityNotFoundException ex){
+                    pendingDownload=null;transferResult("无法打开保存位置");
+                }
+            });
+        }
         @JavascriptInterface public String model() { return android.os.Build.MODEL; }
         @JavascriptInterface public void exchange(String call, String id, String hosts, String request) {
             if (!call.matches("[0-9a-f]{32}") || !id.matches("[0-9a-f]{32}") || request.length() > 65536) return;
@@ -180,12 +267,33 @@ public final class Controller extends Activity {
             }, "near-local-link").start();
         }
     }
+    private void transferResult(String msg){
+        runOnUiThread(()->{if(!isDestroyed())android.widget.Toast.makeText(this,msg,android.widget.Toast.LENGTH_SHORT).show();});
+    }
+    @Override protected void onActivityResult(int request,int result,android.content.Intent data){
+        super.onActivityResult(request,result,data);
+        android.net.Uri uri=result==RESULT_OK && data!=null?data.getData():null;
+        if(request==21 && fileChoice!=null){
+            fileChoice.onReceiveValue(uri==null?null:new android.net.Uri[]{uri});fileChoice=null;
+        }
+        if(request==22){
+            String content=pendingDownload;pendingDownload=null;
+            if(uri!=null && content!=null)new Thread(()->{
+                try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")){
+                    out.write(android.util.Base64.decode(content,android.util.Base64.DEFAULT));
+                    transferResult("文件已保存");
+                }catch(Exception ex){transferResult("文件保存失败");}
+            },"near-save").start();
+        }
+    }
     @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] results){
         super.onRequestPermissionsResult(code,permissions,results);
         if(code==17)page.evaluateJavascript(results.length>0 && results[0]==android.content.pm.PackageManager.PERMISSION_GRANTED?"beginScan()":"cameraDenied()",null);
     }
     @Override public void onBackPressed() {
-        if (immersive) page.evaluateJavascript("backFromFullscreen()", null);
+        if (toolsPageOpen) page.evaluateJavascript("closeMoreTools()", null);
+        else if (immersive) page.evaluateJavascript("backFromFullscreen()", null);
+        else if(deviceDetailOpen)page.evaluateJavascript("closeDeviceDetail()",null);
         else super.onBackPressed();
     }
     @Override public void onDestroy() {

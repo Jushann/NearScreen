@@ -3,7 +3,7 @@ import os
 from pathlib import Path
 import win32crypt
 
-DEFAULTS=dict(theme="system",lan=True,wan=True,automatic=True,mouse=True,keyboard=True,audio=False,quality="720p",fps=30,
+DEFAULTS=dict(theme="system",lan=True,wan=True,automatic=True,mouse=True,keyboard=True,audio=False,quality="720p",fps=60,
     cap=240,monitor=0,stun="stun:stun.l.google.com:19302",mqtt="wss://broker.emqx.io:8084/mqtt",
     turn="",turn_user="",turn_pass="",startup=False,tray=False,ask_on_close=True,notify=True,debug=False,logs="")
 

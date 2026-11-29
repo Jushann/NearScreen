@@ -3,6 +3,7 @@ import ctypes
 import json
 import math
 import time
+import threading
 import tkinter as tk
 import ipaddress
 import os
@@ -14,12 +15,19 @@ from urllib.parse import urlparse
 import ifaddr
 import customtkinter
 from cursor_shape import share_cursor
+from render_feedback import RenderFeedback
+from fast_vp8 import DesktopVP8
+from desktop_playout import DesktopExtensions, register as register_playout_delay
+from session_tools import SessionTools
+from device_cover import wallpaper
+from remote_keyboard import dispatch as keyboard_dispatch
+from ctypes.wintypes import POINT
+from PIL import ImageGrab
 from output_audio import OutputAudio
 from touch_input import TouchInput
 from pairing import Pairing
 from preferences import Preferences
 from dashboard import Dashboard
-from concurrent.futures import ThreadPoolExecutor
 from fractions import Fraction
 import mss
 import numpy as np
@@ -42,6 +50,7 @@ STUN = "stun:stun.l.google.com:19302"
 
 
 # aiortc 1.16 bounds VP8's adaptive encoder by these module-level limits.
+register_playout_delay()
 vpx.DEFAULT_BITRATE = 2_500_000
 vpx.MAX_BITRATE = 48_000_000
 HEIGHTS = {"360p":360, "720p":720, "1080p":1080, "2K":1440, "4K":2160, "native":None}
@@ -51,18 +60,24 @@ class Desktop(VideoStreamTrack):
     def __init__(self):
         super().__init__()
         self.settings = ("720p", 30)
-        self.worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="desktop-capture")
+        self.worker = None
+        self.finished = threading.Event()
+        self.frame_lock = threading.Lock()
+        self.latest = None
+        self.waiter = None
+        self.capture_error = None
         self.capture = None
         self.camera = None
         self.geometry = None
-        self.pending = None
+        self.startup_pixels = None
         self.converter = VideoReformatter()
         self.capture_method = "GDI"
         self.monitor = 0
         self.bounds = None
         self.can_send = None
+        self.feedback = None
         self.output_size = None
-        self.last = 0
+        self.deadline = 0
         self.origin = time.perf_counter()
 
     def configure(self, quality, fps):
@@ -76,6 +91,7 @@ class Desktop(VideoStreamTrack):
         if self.geometry != geometry:
             self.release_camera()
             self.geometry = geometry
+            self.startup_pixels = None
             try:
                 import dxcam
                 # Match desktop coordinates across adapters, including negative origins.
@@ -95,13 +111,24 @@ class Desktop(VideoStreamTrack):
             try:
                 pixels = self.camera.grab(copy=False,new_frame_only=False)
                 if pixels is not None and pixels.shape[:2] == (geometry[3],geometry[2]):
+                    self.startup_pixels = None
                     self.capture_method = "DXGI"
                     return pixels
+                if pixels is None and self.startup_pixels is not None:
+                    return self.startup_pixels
                 if pixels is not None:self.release_camera()
             except Exception:
                 self.release_camera()
         self.capture_method = "GDI"
-        return np.asarray(self.capture.grab(monitor))
+        # CAPTUREBLT can momentarily suppress the hardware pointer during
+        # layered-window capture. Request an ordinary desktop copy on fallback.
+        x, y, width, height = geometry
+        image = ImageGrab.grab(bbox=(x, y, x + width, y + height),
+                               all_screens=True, include_layered_windows=False)
+        pixels = np.asarray(image)
+        if self.camera is not None:
+            self.startup_pixels = pixels
+        return pixels
 
     def release_camera(self):
         if self.camera is not None:
@@ -113,10 +140,15 @@ class Desktop(VideoStreamTrack):
 
     def read_frame(self):
         quality, fps = self.settings
-        delay = self.last + 1 / fps - time.perf_counter()
-        if delay > 0:
-            time.sleep(delay)
-        self.last = time.perf_counter()
+        now = time.perf_counter()
+        if self.deadline > now:
+            time.sleep(self.deadline - now)
+        captured_at = time.perf_counter()
+        # Preserve cadence across small timer overruns. Never queue missed frames.
+        interval = 1 / fps
+        self.deadline += interval
+        if self.deadline < captured_at + interval / 2:
+            self.deadline = captured_at + interval
         if self.capture is None:
             self.capture = mss.MSS()
         monitors = self.capture.monitors[1:]
@@ -124,7 +156,7 @@ class Desktop(VideoStreamTrack):
         chosen = monitors[self.monitor-1] if 0 < self.monitor <= len(monitors) else primary
         self.bounds = chosen
         pixels = self.grab_pixels(chosen)
-        frame = VideoFrame.from_numpy_buffer(pixels, format="bgra")
+        frame = VideoFrame.from_numpy_buffer(pixels, format="bgra" if pixels.shape[2] == 4 else "rgb24")
         short_side = min(frame.width, frame.height)
         short_limit=HEIGHTS[quality]
         long_limit={"360p":640,"720p":1280,"1080p":1920,"2K":2560,"4K":3840}.get(quality)
@@ -133,38 +165,72 @@ class Desktop(VideoStreamTrack):
         height = max(2, round(frame.height * scale / 2) * 2)
         frame = self.converter.reformat(frame,width=width,height=height,format="yuv420p",threads=4)
         self.output_size = width,height
-        frame.pts = round((self.last - self.origin) * 90000)
+        frame.pts = round((captured_at - self.origin) * 90000)
         frame.time_base = Fraction(1, 90000)
         return frame
 
-    async def recv(self):
-        if self.can_send and not self.can_send():
-            raise MediaStreamError
-        if self.readyState != "live":
-            raise MediaStreamError
-        loop = asyncio.get_running_loop()
-        if self.pending is None:
-            self.pending = loop.run_in_executor(self.worker,self.read_frame)
-        frame = await self.pending
-        if self.readyState != "live" or (self.can_send and not self.can_send()):
-            raise MediaStreamError
-        # Overlap the next capture with encoding, without accumulating stale frames.
-        self.pending = loop.run_in_executor(self.worker,self.read_frame)
-        return frame
+    @staticmethod
+    def wake(waiter):
+        if not waiter.done():
+            waiter.set_result(None)
 
-    def close_capture(self):
-        self.release_camera()
-        if self.capture:
-            self.capture.close()
+    def capture_frames(self, loop):
+        # Tk schedules network work with Windows timers. Use millisecond timer
+        # resolution only while streaming, including during native caption drags.
+        timer = ctypes.windll.winmm
+        precise_timer = timer.timeBeginPeriod(1) == 0
+        try:
+            while not self.finished.is_set():
+                frame = self.read_frame()
+                with self.frame_lock:
+                    if self.finished.is_set():
+                        break
+                    self.latest = frame
+                    waiter, self.waiter = self.waiter, None
+                if waiter is not None:
+                    loop.call_soon_threadsafe(self.wake, waiter)
+        except Exception as exc:
+            with self.frame_lock:
+                self.capture_error = exc
+                waiter, self.waiter = self.waiter, None
+            if waiter is not None:
+                loop.call_soon_threadsafe(self.wake, waiter)
+        finally:
+            try:
+                self.release_camera()
+                if self.capture:
+                    self.capture.close()
+            finally:
+                if precise_timer:
+                    timer.timeEndPeriod(1)
+
+    async def recv(self):
+        loop = asyncio.get_running_loop()
+        if self.feedback is not None:
+            await self.feedback.wait_for_receiver()
+        while self.readyState == "live" and (not self.can_send or self.can_send()):
+            if self.worker is None:
+                self.worker = threading.Thread(target=self.capture_frames, args=(loop,),
+                                               name="desktop-capture", daemon=True)
+                self.worker.start()
+            with self.frame_lock:
+                if self.capture_error is not None:
+                    raise MediaStreamError from self.capture_error
+                if self.latest is not None:
+                    frame, self.latest = self.latest, None
+                    return frame
+                self.waiter = waiter = loop.create_future()
+            await waiter
+        raise MediaStreamError
 
     def stop(self):
-        if self.readyState == "live":
-            super().stop()
-            if self.pending is not None:
-                self.pending.cancel()
-                self.pending=None
-            self.worker.submit(self.close_capture)
-            self.worker.shutdown(wait=False)
+        super().stop()
+        self.finished.set()
+        with self.frame_lock:
+            self.latest = None
+            waiter, self.waiter = self.waiter, None
+        if waiter is not None:
+            self.wake(waiter)
 
 
 # Fixed Windows shell shortcuts exposed by the fullscreen controller.
@@ -186,8 +252,11 @@ def handle_input(raw, bounds=None):
             if not all(type(n) in (int, float) and math.isfinite(n) and 0 <= n <= 1 for n in (x, y)):
                 return
             b = bounds or {"left":0,"top":0,"width":user32.GetSystemMetrics(0),"height":user32.GetSystemMetrics(1)}
-            user32.SetCursorPos(b["left"]+round(x*(b["width"]-1)),b["top"]+round(y*(b["height"]-1)))
-            if kind == "move":return
+            target = (b["left"] + round(x * (b["width"] - 1)), b["top"] + round(y * (b["height"] - 1)))
+            position = POINT()
+            if not user32.GetCursorPos(ctypes.byref(position)) or (position.x, position.y) != target:
+                user32.SetCursorPos(*target)
+            if kind == "move":return True
             for flag in ((2, 4) if kind == "click" else (8, 16)):
                 user32.mouse_event(flag, 0, 0, 0, 0)
         elif kind in ("up", "down"):
@@ -209,6 +278,7 @@ def handle_input(raw, bounds=None):
 class Host:
     def __init__(self, root, trust_path=None):
         self.cursor_task = None
+        self.left_held = False
         self.touch = TouchInput()
         self.root = root
         self.pc = self.track = self.timer = None
@@ -271,6 +341,7 @@ class Host:
                     try:winreg.DeleteValue(key,"NearScreen")
                     except FileNotFoundError:pass
         self.cfg[k]=v;self.cfg.save()
+        if k=="mouse" and not v:self.release_left()
         if k in ("lan","wan"):
             self.stop("网络策略已更新，需重新连接");self.trust.close();self.generate()
         if k=="automatic" and not v and self.active_id:self.stop("已关闭可信自动重连")
@@ -312,6 +383,7 @@ class Host:
 
     def change_device(self,ident,changes):
         self.trust.devices[ident].update(changes);self.trust.save();self.trust.refresh()
+        if self.active_id==ident and changes.get("mouse") is False:self.release_left()
         if self.active_id==ident and (changes.get("auto") is False or changes.get("cloud") is False):
             self.stop("设备授权已更新")
         self.refresh_list();self.audit("设备授权已更新")
@@ -384,7 +456,13 @@ class Host:
         self.answer.insert("1.0", value)
         self.answer.configure(state="disabled")
 
+    def release_left(self):
+        if self.left_held:
+            self.left_held = False
+            user32.mouse_event(4, 0, 0, 0, 0)
+
     def stop(self, message):
+        self.release_left()
         self.touch.cancel()
         if self.cursor_task:
             self.cursor_task.cancel()
@@ -445,18 +523,23 @@ class Host:
             self.active_id = ident
             self.grant.configure(state="disabled")
             self.status.set("正在收集连接地址…")
+            feedback = RenderFeedback()
             self.track = Desktop()
             self.track.monitor=self.cfg["monitor"]
             self.track.configure(self.cfg["quality"],min(self.cfg["fps"],self.cfg["cap"]))
             self.track.can_send=self.permitted
             self.sender=pc.addTrack(self.track)
+            self.sender._RTCRtpSender__rtp_header_extensions_map=DesktopExtensions()
             def report_audio(enabled, reason=""):
                 if self.pc is pc and self.channel and self.channel.readyState=="open":
                     self.channel.send(json.dumps(dict(type="audioState",enabled=enabled,reason=reason)))
             self.audio=None
             if any(line.startswith("m=audio ") for line in invite["sdp"].splitlines()):
                 self.audio=OutputAudio(lambda: self.pc is pc and self.permitted() and self.cfg["audio"],report_audio)
-                pc.addTrack(self.audio)
+                audio_sender=pc.addTrack(self.audio)
+                # Independent playout groups: desktop input feedback must not
+                # wait for loopback audio (including the muted silence track).
+                audio_sender._stream_id=self.audio.id
             # Count only successfully transported video RTP marker packets (one per frame).
             transport=self.sender.transport
             original_send=transport._send_rtp
@@ -465,6 +548,7 @@ class Host:
                 await original_send(packet)
                 if pc is self.pc and len(packet)>=12 and packet[1]&128 and int.from_bytes(packet[8:12],"big")==ssrc:
                     self.sent_frames+=1
+                    feedback.sent(int.from_bytes(packet[4:8],"big"))
             transport._send_rtp=counted
 
             @pc.on("connectionstatechange")
@@ -474,6 +558,9 @@ class Host:
                 if pc.connectionState == "connected":
                     if not self.permitted():
                         self.stop("当前路径未授权");return
+                    if self.route()=="LAN":
+                        self.sender._RTCRtpSender__rtp_header_extensions_map.max_delay = 0
+                        self.track.feedback = feedback
                     self.started=time.monotonic()
                     self.audit("连接已授权 · "+str(self.route()))
                     if ident in self.trust.devices:
@@ -484,19 +571,32 @@ class Host:
                 elif pc.connectionState in ("failed", "closed"):
                     self.stop("连接已结束，请重新配对")
 
+            def tool_allowed():
+                return (self.pc is pc and pc.connectionState == "connected" and self.permitted()
+                        and self.cfg["keyboard"] and self.trust.devices.get(self.active_id,{}).get("keyboard",True))
+            tools = SessionTools(tool_allowed, None)
             @pc.on("datachannel")
             def channel_ready(channel):
+                if channel.label == "preview-file":
+                    tools.attach(channel)
+                    return
                 if channel.label != "control" or self.pc is not pc:
                     channel.close()
                     return
-                self.channel = channel
+                self.channel = tools.control = channel
+                async def send_device_card(ident):
+                    cover=await asyncio.to_thread(wallpaper)
+                    if (self.pc is pc and self.active_id==ident and ident in self.trust.devices
+                            and self.permitted() and channel.readyState=="open"):
+                        channel.send(json.dumps(dict(type="deviceCard",id=ident,hostId=self.cfg["host_id"],wallpaper=cover)))
+                card_task=None
                 @channel.on("close")
                 def closed():
                     if self.pc is pc:
                         self.stop("手机已断开")
                 @channel.on("message")
                 def message(raw):
-                    nonlocal remember
+                    nonlocal remember,card_task
                     if self.pc is pc and pc.connectionState == "connected":
                         if remember and isinstance(raw, str) and len(raw) <= 256:
                             try:
@@ -521,6 +621,14 @@ class Host:
                             if not isinstance(kind,str):return
                             device=self.trust.devices.get(self.active_id,{})
                             if kind=="hello" and not qr and not ident:self.peer_name=str(event.get("name","Android"))[:48]
+                            if kind=="deviceCard":
+                                if self.active_id in self.trust.devices and (not card_task or card_task.done()):
+                                    card_task=self.loop.create_task(send_device_card(self.active_id))
+                                return
+                            if kind=="frameShown":
+                                if self.track.feedback is feedback:
+                                    feedback.shown(event.get("timestamp"))
+                                return
                             if kind=="watchCursor":
                                 if self.cursor_task:self.cursor_task.cancel()
                                 self.cursor_task=None
@@ -529,7 +637,23 @@ class Host:
                                         lambda:self.pc is pc and self.permitted(),lambda:self.track.bounds))
                                 return
                             if kind=="railCapabilities":
-                                channel.send(json.dumps({"type":"railCapabilities","shell":True,"pointer":True,"tablet":self.touch.available,"audio":bool(self.audio)}))
+                                channel.send(json.dumps({"type":"railCapabilities","remoteKeyboard":True,"previewTools":tool_allowed(),"shell":True,"pointer":True,"drag":True,"renderFeedback":self.track.feedback is feedback,"tablet":self.touch.available,"audio":bool(self.audio)}))
+                                return
+                            if kind=="leftRelease":
+                                self.release_left()
+                                return
+                            if tools.busy:return
+                            if kind=="leftPress":
+                                if self.left_held or not (self.cfg["mouse"] and device.get("mouse",True)):return
+                                if not handle_input(json.dumps({**event,"type":"move"}),self.track.bounds):return
+                                user32.mouse_event(2, 0, 0, 0, 0)
+                                self.left_held=True
+                                return
+                            if kind in ("keyStroke","imeText"):
+                                if tool_allowed():keyboard_dispatch(event)
+                                return
+                            if kind in ("terminal","restart","shutdown"):
+                                if tool_allowed():self.loop.create_task(tools.system(kind))
                                 return
                             if kind=="tablet":
                                 if self.cfg["mouse"] and device.get("mouse",True):
@@ -561,7 +685,13 @@ class Host:
                 for transceiver in pc.getTransceivers():
                     if transceiver.kind == "video":
                         transceiver.setCodecPreferences([c for c in codecs if c.mimeType.lower() in ("video/vp8","video/rtx")])
-            await pc.setLocalDescription(await pc.createAnswer())
+            answer = await pc.createAnswer()
+            # Use the encoder only when VP8 is the negotiated primary video codec.
+            for transceiver in pc.getTransceivers():
+                if (transceiver.sender is self.sender and transceiver._codecs
+                        and transceiver._codecs[0].mimeType.lower() == "video/vp8"):
+                    self.sender._RTCRtpSender__encoder = DesktopVP8()
+            await pc.setLocalDescription(answer)
             if self.pc is pc:
                 result = {"type": "answer", "sdp": pc.localDescription.sdp}
                 if qr:return result
@@ -583,7 +713,29 @@ class Host:
         if self.ui.tray:self.ui.tray.stop()
         self.stop("已结束")
         self.trust.close()
-        self.loop.stop()
+        if self.loop.is_running():self.loop.stop()
+
+
+def run_desktop_loop(root, host, loop):
+    # Let Tk own its message loop, including cross-thread notifications.
+    # Poll only ready asyncio work and return immediately to the UI.
+    def tick():
+        if host.closing:
+            root.quit()
+            return
+        # A capture wakeup, encoder completion and UDP send can require
+        # several asyncio turns. During a native title-bar drag, Windows may
+        # deliver Tk timers less frequently. Finish ready continuations in
+        # the same tick while keeping a short budget for GUI input.
+        until = time.perf_counter() + .002
+        while True:
+            loop.call_soon(loop.stop)
+            loop.run_forever()
+            if host.closing or not loop._ready or time.perf_counter() >= until:
+                break
+        root.after(1 if host.pc else 10,tick)
+    root.after(0,tick)
+    root.mainloop()
 
 
 if __name__ == "__main__":
@@ -598,11 +750,7 @@ if __name__ == "__main__":
     root = customtkinter.CTk()
     host = Host(root)
     host.ui.start_tray()
-    def pump_ui():
-        root.update()
-        loop.call_later(0.015, pump_ui)
-    loop.call_soon(pump_ui)
-    loop.run_forever()
+    run_desktop_loop(root,host,loop)
     pending = asyncio.all_tasks(loop)
     if pending:
         loop.run_until_complete(asyncio.wait(pending, timeout=2))

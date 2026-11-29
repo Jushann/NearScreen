@@ -17,6 +17,7 @@ class OutputAudio(AudioStreamTrack):
         self.enabled = False
         self.worker = ThreadPoolExecutor(max_workers=1)
         self.api = self.stream = None
+        self.clock_origin = None
         self.samples = 0
         self.rate = 48000
         self.resampler = None
@@ -47,6 +48,7 @@ class OutputAudio(AudioStreamTrack):
 
     async def recv(self):
         loop = asyncio.get_running_loop()
+        if self.clock_origin is None:self.clock_origin = loop.time()
         frame = None
         if self.enabled and self.permitted():
             try:
@@ -59,11 +61,18 @@ class OutputAudio(AudioStreamTrack):
         if frame is None:
             if self.api:
                 await loop.run_in_executor(self.worker, self.release)
-            await asyncio.sleep(.02)
+            # Pace silence by its sample clock. Sleeping 20 ms *after* every
+            # encode/send makes audio progressively late and WebRTC holds video
+            # back to keep the two streams synchronized, even while muted.
+            deadline = self.clock_origin + self.samples / 48000
+            await asyncio.sleep(max(0, deadline - loop.time()))
             frame = AudioFrame(format="s16", layout="stereo", samples=960)
             frame.planes[0].update(bytes(frame.samples * 4))
             frame.sample_rate = 48000
         frame.time_base = Fraction(1, frame.sample_rate)
+        elapsed_samples = round((loop.time() - self.clock_origin) * frame.sample_rate)
+        if elapsed_samples - self.samples > frame.sample_rate // 10:
+            self.samples = elapsed_samples
         frame.pts = self.samples
         self.samples += frame.samples
         return frame

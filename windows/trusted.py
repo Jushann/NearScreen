@@ -12,6 +12,7 @@ import ifaddr
 import paho.mqtt.client as mqtt
 import win32crypt
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from device_cover import wallpaper
 
 PORT = 43729
 PREFIX = "nearscreen/1/"
@@ -42,6 +43,9 @@ class Trust:
     def __init__(self, loop, accept, path=None, pairing=None, prefs=None):
         self.pairing = pairing
         self.prefs = prefs if prefs is not None else {"lan":True,"wan":True,"mqtt":"wss://broker.emqx.io:8084/mqtt"}
+        if not self.prefs.get("host_id"):
+            self.prefs["host_id"] = secrets.token_hex(16)
+            if hasattr(self.prefs,"save"):self.prefs.save()
         self.qtopic = None
         self.loop = loop
         self.accept = accept
@@ -72,7 +76,7 @@ class Trust:
         self.refresh()
         addresses = [ip.ip for adapter in ifaddr.get_adapters() for ip in adapter.ips
                      if isinstance(ip.ip, str) and not ip.ip.startswith(("127.", "169.254."))]
-        return dict(type="trusted", id=ident, key=key, name=socket.gethostname(),
+        return dict(type="trusted", hostId=self.prefs["host_id"], id=ident, key=key, name=socket.gethostname(),
                     hosts=addresses[:12], cloud=cloud, mqtt=self.prefs["mqtt"], stun=self.prefs.get("stun"))
 
     def remove(self, ident):
@@ -168,6 +172,16 @@ class Trust:
             device = self.devices[ident]
             cipher = AESGCM(base64.b64decode(device["key"]))
             blob = base64.b64decode(env["body"], validate=True)
+            if env.get("card") == 1:
+                if expected is not None:return
+                challenge=cipher.decrypt(blob[:12],blob[12:],(ident+"/card-in").encode())
+                if len(challenge)!=16:return
+                cover=await asyncio.to_thread(wallpaper)
+                if self.devices.get(ident) is not device:return
+                info=pack({"hostId":self.prefs["host_id"],"wallpaper":cover})
+                nonce=secrets.token_bytes(12)
+                aad=(ident+"/card-out").encode()+challenge
+                return pack({"body":b64(nonce+cipher.encrypt(nonce,info,aad))})
             request = json.loads(cipher.decrypt(blob[:12], blob[12:], (ident+"/in").encode()))
             seq = request["seq"]
             if type(seq) is not int or seq <= device["seq"] or abs(time.time()-request["time"]) > 180:
