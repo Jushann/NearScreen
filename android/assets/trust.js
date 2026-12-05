@@ -265,13 +265,204 @@ async function trustedAnswer(d,offer,peer,phase){
   return cloudExchange(d,await requestFor(d,offer),peer);
 }
 let suspendAutoReconnect=false;
+const usbAvailable=typeof window.Near?.usbControl==='function';
+let preferUsb=usbAvailable && Near.prefersUsb();
+let usbAttached=usbAvailable && Near.usbCableConnected();
+let usbCode='', usbWaiting=false;
+function refreshUsbChoice(){
+  el('preferUsb').checked=preferUsb;
+  el('preferUsb').disabled=!usbAvailable;
+  el('usbChoice').hidden=!preferUsb || !usbAttached || !!pc;
+  el('usbHint').textContent=usbCode?'USB 连接码　'+usbCode+'　·　在电脑端允许本次控制':'已检测到 USB 数据线';
+}
+function offerUsb(){
+  if(!preferUsb || !usbAttached || document.hidden || pc || !el('scanner').hidden)return false;
+  if(!usbWaiting){usbWaiting=true;Near.usbControl();}
+  refreshUsbChoice();return true;
+}
+function stopUsb(){
+  usbWaiting=false;usbCode='';Near.usbClose();refreshUsbChoice();
+}
+// One USB response carries length-prefixed Annex B access units throughout the session.
+async function usbVideo(peer){
+  if(!window.VideoDecoder || !window.MediaStreamTrackGenerator){peer.jpegReason='WebView 不支持视频轨道';return;}
+  const config={codec:'avc1.420034',optimizeForLatency:true,hardwareAcceleration:'prefer-hardware'};
+  let decoder,writer,track,watchdog;
+  const abort=new AbortController();
+  function fallback(error){
+    if(pc!==peer || abort.signal.aborted)return;
+    peer.jpegReason=error?.name || '解码失败';
+    Near.usbSend(peer.code,JSON.stringify({type:'usbJpeg'}));
+    abort.abort();
+  }
+  try{
+    if(pc!==peer)return;
+    if(!(await VideoDecoder.isConfigSupported(config)).supported){peer.jpegReason='缺少 H.264 硬解';return;}
+    if(pc!==peer)return;
+    track=new MediaStreamTrackGenerator({kind:'video'});
+    track.contentHint="motion";
+    writer=track.writable.getWriter();
+    peer.abortVideo=()=>abort.abort();
+    let credits=0,frames=0,lastShown=null,previous=performance.now(),lastOutput=0,firstInput=0;
+    const video=el('screen');
+    watchdog=setInterval(()=>{
+      if(firstInput && performance.now()-(lastOutput || firstInput)>3500)fallback();
+    },1000);
+    decoder=new VideoDecoder({error:fallback,output(frame){
+      if(pc!==peer || abort.signal.aborted){frame.close();return;}
+      lastOutput=performance.now();
+      if(peer.avcTrack!==track){
+        peer.avcTrack=track;
+        video.srcObject=new MediaStream([track]);
+        video.play().catch(()=>{});
+      }
+      const width=frame.displayWidth,height=frame.displayHeight;
+      writer.write(frame).then(()=>{
+        if(pc===peer && !abort.signal.aborted && ++credits===4){
+          credits=0;Near.usbSend(peer.code,'AVC_OK4');
+        }
+      },fallback);
+      frame.close();
+      frames++;
+      const now=performance.now();
+      if(now-previous>=1000){
+        const stats=video.getVideoPlaybackQuality();
+        const shown=stats.totalVideoFrames-stats.droppedVideoFrames;
+        const rate=count=>Math.round(count*1000/(now-previous));
+        el('received').textContent='USB H.264 · '+width+' × '+height+' · 解码 '+rate(frames)+' fps'+
+          (lastShown===null?'':' · 渲染估算 '+rate(shown-lastShown)+' fps');
+        frames=0;lastShown=shown;previous=now;
+      }
+    }});
+    decoder.configure(config);
+    const response=fetch('/usb/'+peer.code+'/stream',{signal:abort.signal});
+    Near.usbSend(peer.code,JSON.stringify({type:'usbAvc'}));
+    const reader=(await response).body.getReader();
+    let pending=new Uint8Array(0),timestamp=0;
+    while(pc===peer && !abort.signal.aborted){
+      const {value,done}=await reader.read();
+      if(done)break;
+      let data=value;
+      if(pending.length){data=new Uint8Array(pending.length+value.length);data.set(pending);data.set(value,pending.length);}
+      let offset=0;
+      while(offset+4<=data.length){
+        const length=new DataView(data.buffer,data.byteOffset+offset,4).getUint32(0);
+        if(length<2 || length>4194304)throw Error('video packet length');
+        if(offset+4+length>data.length)break;
+        offset+=4;
+        timestamp+=Math.round(1000000/(peer.targetFps || 30));
+        if(!firstInput)firstInput=performance.now();
+        decoder.decode(new EncodedVideoChunk({type:data[offset]?'key':'delta',timestamp,
+          data:data.subarray(offset+1,offset+length)}));
+        offset+=length;
+      }
+      pending=data.slice(offset);
+    }
+  }catch(error){fallback(error);}
+  finally{
+    clearInterval(watchdog);
+    if(decoder && decoder.state!=='closed')decoder.close();
+    if(writer)writer.abort().catch(()=>{});
+    track?.stop();
+    if(pc===peer && peer.avcTrack){peer.avcTrack=null;el('screen').srcObject=peer.stream;}
+  }
+}
+window.usbEvent=(kind,code,sequence)=>{
+  if(kind==='end'){
+    if(code!==usbCode)return;
+    if(pc?.usb && pc.code===code){reset('电脑已结束 USB 共享');tab('home');}
+    usbCode='';usbWaiting=false;refreshUsbChoice();
+    if(preferUsb && usbAttached)setTimeout(offerUsb,350);
+    return;
+  }
+  if(!usbWaiting || !preferUsb || !usbAttached)return;
+  if(kind==='ready'){usbCode=code;refreshUsbChoice();return;}
+  if(kind==='settings' && pc?.usb && pc.code===code){
+    const quality=['360p','720p','1080p','2K'][(sequence>>8)-1], fps=sequence&255;
+    if(!quality || fps<30 || fps>240)return;
+    clearTimeout(settingsTimer);
+    el('applied').textContent='USB 目标 · '+quality+' / '+fps+' FPS';
+    if(el('drawerApplied'))el('drawerApplied').textContent=el('applied').textContent;
+    pc.targetFps=fps;Near.streamRefreshRate(fps);
+    return;
+  }
+  if(kind!=='frame' || code!==usbCode || (pc && !pc.usb))return;
+  if(!pc){
+    const surface=document.createElement('canvas');
+    const peer={usb:true,code,surface,stream:null,count:0,last:performance.now(),close(){
+      clearInterval(this.liveness);this.abortVideo?.();this.stream?.getTracks().forEach(track=>track.stop());stopUsb();
+    }};
+    peer.liveness=setInterval(()=>{
+      if(pc===peer && Near.usbVideoStalled(code)){
+        reset('USB 连接已中断');tab('home');
+      }
+    },1000);
+    peer.networkQuality=el('quality').value;peer.networkFps=el('fps').value;
+    for(const option of el('quality').options)option.hidden=['4K','native'].includes(option.value);
+    el('quality').value=localStorage.usbQuality || (['4K','native'].includes(peer.networkQuality)?'2K':peer.networkQuality);
+    el('fps').value=localStorage.usbFps || peer.networkFps;
+    pc=peer;
+    channel={readyState:'open',send(raw){
+      const e=JSON.parse(raw);
+      const keys={desktop:['Win','D'],taskView:['Win','Tab'],enter:['','Enter'],esc:['','Esc'],keyboardPanel:['Win+Ctrl','O']};
+      if(keys[e.type]){
+        const [mods,key]=keys[e.type];raw=JSON.stringify({type:'keyStroke',mods:mods?mods.split('+'):[],key});
+      }
+      if(inputActions.has(e.type))Near.usbSend(code,raw);
+    }};
+    el('remote').hidden=false;el('pair').hidden=true;el('stop').hidden=false;
+    tab('home');el('sessionTitle').textContent='正在控制桌面';status('已连接 · USB');
+    advanced=dragCap=shellTools=keyboardReady=true;renderRail();renderTools();
+    el('quality').closest('.streamOpts').hidden=false;
+    requestSettings(true);refreshUsbChoice();
+  }
+  const peer=pc,image=new Image();
+  image.onload=()=>{
+    if(pc!==peer)return;
+    if(peer.avcTrack){peer.abortVideo?.();el('screen').srcObject=peer.stream;}
+    const canvas=peer.surface;
+    if(canvas.width!==image.width || canvas.height!==image.height){canvas.width=image.width;canvas.height=image.height;}
+    canvas.getContext('2d',{alpha:false}).drawImage(image,0,0);
+    if(!peer.stream){
+      peer.stream=canvas.captureStream();el('screen').srcObject=peer.stream;
+      el('screen').play().catch(()=>{});
+    }
+    const now=performance.now();peer.count++;
+    if(now-peer.last>=1000){
+      el('received').textContent='USB JPEG'+(peer.jpegReason?'（'+peer.jpegReason+'）':'')+' · '+image.width+' × '+image.height+' / '+Math.round(peer.count*1000/(now-peer.last))+' fps';
+      peer.count=0;peer.last=now;
+    }
+    Near.usbSend(code,'OK');
+    if(!peer.triedAvc){peer.triedAvc=true;usbVideo(peer);}
+  };
+  image.onerror=()=>{if(pc===peer)reset('USB 画面读取失败，请重新连接');};
+  image.src='/usb/'+code+'/'+sequence;
+};
+window.usbCableChanged=connected=>{
+  if(usbAttached===connected)return;
+  usbAttached=connected;
+  if(connected && preferUsb && pc && !pc.usb && channel?.readyState!=='open')reset('正在切换到 USB');
+  if(!connected){if(pc?.usb)reset('USB 已断开');else stopUsb();}
+  refreshUsbChoice();onVisible();
+};
+el('preferUsb').onchange=()=>{
+  const enabled=el('preferUsb').checked;
+  if(enabled && usbAttached && pc && !pc.usb && channel?.readyState==='open' &&
+      !confirm('结束当前网络会话并切换到 USB？')){refreshUsbChoice();return;}
+  if(!Near.saveUsbPreference(enabled)){refreshUsbChoice();return;}
+  preferUsb=enabled;
+  if(enabled && usbAttached && pc && !pc.usb)reset('正在切换到 USB');
+  if(!enabled){if(pc?.usb)reset('USB 已断开');else stopUsb();}
+  refreshUsbChoice();onVisible();
+};
+refreshUsbChoice();
 async function resumeTrusted(){
-  if(suspendAutoReconnect)return;
+  if(offerUsb() || suspendAutoReconnect)return;
   if(document.hidden || pc || !el("scanner").hidden)return;
   const rows=await renderDevices();
   const last=rows.find(r=>r.id===localStorage.lastPC) || (rows.length===1 && rows[0]);
-  if(last && !pc && !document.hidden && !suspendAutoReconnect)start(last);
+  if(last && !pc && !document.hidden && !suspendAutoReconnect && !(preferUsb && usbAttached))start(last);
 }
 function onVisible(){resumeTrusted().catch(()=>status('可信设备存储不可用，可手动配对'));}
 document.addEventListener('visibilitychange',onVisible);
-onVisible();
+window.addEventListener('DOMContentLoaded',onVisible);

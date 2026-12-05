@@ -15,6 +15,8 @@ from urllib.parse import urlparse
 import ifaddr
 import customtkinter
 from cursor_shape import share_cursor
+import usb_control
+from stun_selection import select_stun
 from render_feedback import RenderFeedback
 from fast_vp8 import DesktopVP8
 from desktop_playout import DesktopExtensions, register as register_playout_delay
@@ -76,6 +78,8 @@ class Desktop(VideoStreamTrack):
         self.bounds = None
         self.can_send = None
         self.feedback = None
+        self.wan_height = None
+        self.slow_samples = self.fast_samples = 0
         self.output_size = None
         self.deadline = 0
         self.origin = time.perf_counter()
@@ -83,8 +87,32 @@ class Desktop(VideoStreamTrack):
     def configure(self, quality, fps):
         if not isinstance(quality,str) or quality not in HEIGHTS or type(fps) is not int or not 30 <= fps <= 240:
             return False
+        if self.settings != (quality, fps):
+            self.wan_height = None
+            self.slow_samples = self.fast_samples = 0
         self.settings = quality, fps
         return True
+
+    def adapt_wan(self, delivered, loss):
+        quality, target = self.settings
+        if target <= 60 or quality == "native" or not self.output_size:
+            return
+        ceiling = HEIGHTS[quality]
+        if self.bounds:
+            ceiling = min(ceiling, self.bounds["width"], self.bounds["height"])
+        levels = [h for h in (360, 540, 720, 900, 1080, 1440, 2160) if h < ceiling] + [ceiling]
+        current = min(self.wan_height or ceiling, ceiling)
+        slow = delivered < min(target * .85, 70) or loss > .04
+        fast = delivered >= target * .93 and loss < .01
+        self.slow_samples = self.slow_samples + 1 if slow else 0
+        self.fast_samples = self.fast_samples + 1 if fast else 0
+        if self.slow_samples >= 3:
+            self.wan_height = max((h for h in levels if h < current), default=current)
+            self.slow_samples = 0
+        elif self.fast_samples >= 15:
+            higher = next((h for h in levels if h > current), ceiling)
+            self.wan_height = higher if higher < ceiling else None
+            self.fast_samples = 0
 
     def grab_pixels(self, monitor):
         geometry = tuple(monitor[k] for k in ("left","top","width","height"))
@@ -160,6 +188,8 @@ class Desktop(VideoStreamTrack):
         short_side = min(frame.width, frame.height)
         short_limit=HEIGHTS[quality]
         long_limit={"360p":640,"720p":1280,"1080p":1920,"2K":2560,"4K":3840}.get(quality)
+        if short_limit and self.wan_height:
+            short_limit = min(short_limit, self.wan_height)
         scale=min(1,short_limit/short_side,long_limit/max(frame.width,frame.height)) if short_limit else 1
         width = max(2, round(frame.width * scale / 2) * 2)
         height = max(2, round(frame.height * scale / 2) * 2)
@@ -278,6 +308,8 @@ def handle_input(raw, bounds=None):
 class Host:
     def __init__(self, root, trust_path=None):
         self.cursor_task = None
+        self.usb_task = None
+        self.usb_live = False
         self.left_held = False
         self.touch = TouchInput()
         self.root = root
@@ -404,6 +436,7 @@ class Host:
         else:self.generate()
 
     def route(self):
+        if self.usb_live:return "USB"
         if not self.pc or not self.pc.sctp:return None
         transport=self.pc.sctp.transport.transport
         pairs=transport._connection._nominated
@@ -442,6 +475,11 @@ class Host:
             ms=f"{rtt*1000:.0f} ms" if rtt is not None else "N/A"
             loss=f"{remote.fractionLost*100/256:.1f}%" if remote else "N/A"
             self.metrics=f"{(self.sent_frames-old[2])/span:.1f} FPS   ·   {res}   ·   {(out.bytesSent-old[1])*8/span/1e6:.2f} Mbps\nRTT {ms}   ·   丢包 {loss}   ·   {fmt} / {self.track.capture_method}"
+            if self.route()=="P2P" and remote and span > 0:
+                self.track.adapt_wan((self.sent_frames-old[2])/span, remote.fractionLost/256)
+            elif self.track.wan_height:
+                self.track.wan_height = None
+                self.track.slow_samples = self.track.fast_samples = 0
             if self.cfg["debug"]:self.audit("视频统计 "+self.metrics.replace("\n"," "))
 
     def copy(self):
@@ -461,7 +499,15 @@ class Host:
             self.left_held = False
             user32.mouse_event(4, 0, 0, 0, 0)
 
+    def start_usb(self, code):
+        usb_control.start(self, code, handle_input, keyboard_dispatch, Desktop)
+
     def stop(self, message):
+        if self.usb_live:self.audit("USB 控制结束")
+        self.usb_live = False
+        if self.usb_task:
+            self.usb_task.cancel()
+            self.usb_task = None
         self.release_left()
         self.touch.cancel()
         if self.cursor_task:
@@ -491,6 +537,7 @@ class Host:
         self.status.set(message)
 
     async def accept(self, invite=None, ident=None, qr=None):
+        if self.usb_task:return {"error":"USB 会话进行中"}
         if self.paused or not (self.cfg["lan"] or self.cfg["wan"]):return {"error":"电脑已暂停控制"}
         if ident and (not self.cfg["automatic"] or not self.trust.devices.get(ident,{}).get("auto",True)):return {"error":"自动重连未授权"}
         if not qr and self.pair.waiter and not self.pair.waiter.done():return {"error":"正在等待扫码授权"}
@@ -523,6 +570,10 @@ class Host:
             self.active_id = ident
             self.grant.configure(state="disabled")
             self.status.set("正在收集连接地址…")
+            if servers and servers[0].urls == self.cfg["stun"]:
+                servers[0].urls = await select_stun(self.cfg["stun"])
+                if self.pc is not pc:
+                    return {"error":"连接已取消"}
             feedback = RenderFeedback()
             self.track = Desktop()
             self.track.monitor=self.cfg["monitor"]
@@ -733,7 +784,7 @@ def run_desktop_loop(root, host, loop):
             loop.run_forever()
             if host.closing or not loop._ready or time.perf_counter() >= until:
                 break
-        root.after(1 if host.pc else 10,tick)
+        root.after(1 if host.pc or host.usb_task else 10,tick)
     root.after(0,tick)
     root.mainloop()
 

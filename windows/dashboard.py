@@ -1,6 +1,7 @@
 import asyncio
 import datetime as dt
 import tkinter as tk
+from pathlib import Path
 
 import customtkinter as c
 from PIL import Image,ImageDraw
@@ -24,9 +25,10 @@ PAGES={"首页":"⌂","设备":"▣","画质":"▤","安全":"◇","设置":"⚙
 def stamp(ts):
     return dt.datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M") if ts else "无记录"
 def icon(live=False):
-    im=Image.new("RGBA",(64,64),NAV[1])
-    d=ImageDraw.Draw(im);d.rounded_rectangle((9,12,53,44),6,outline=GREEN[1] if live else "#8daafa",width=5)
-    d.line((32,44,32,53),fill=TEXT[1],width=4);d.line((22,53,42,53),fill=TEXT[1],width=4)
+    with Image.open(Path(__file__).with_name("NearScreen.ico")) as source:
+        im = source.ico.getimage((64,64)).convert("RGBA")
+    if live:
+        ImageDraw.Draw(im).ellipse((42,42,63,63), fill=GREEN[1], outline=NAV[1], width=2)
     return im
 
 class Dashboard:
@@ -154,8 +156,8 @@ class Dashboard:
         c.CTkSegmentedButton(box,values=choices,variable=self.quality_var,command=lambda x:h.setting("quality","native" if x=="原画" else x)).pack(fill="x",padx=14,pady=8)
         for k,t in [("fps","默认帧率"),("cap","最高帧率")]:
             row=self.row(box);self.label(row,t).pack(side="left")
-            b=c.CTkOptionMenu(row,values=["30","60","120","240"],command=lambda x,key=k:h.setting(key,int(x)));b.set(str(h.cfg[k]));b.pack(side="right")
-        self.label(box,"2K 为 1440p，4K 为 2160p。高帧率为实验性目标。",12,MUTED).pack(anchor="w",padx=14,pady=6)
+            b=c.CTkOptionMenu(row,values=["30","60","90","120","240"],command=lambda x,key=k:h.setting(key,int(x)));b.set(str(h.cfg[k]));b.pack(side="right")
+        self.label(box,"跨网 P2P 超过 60 FPS 时自动调整分辨率以保持流畅。原画保留屏幕分辨率。",12,MUTED).pack(anchor="w",padx=14,pady=6)
         self.monitor_picker(self.card(f,"共享显示器"))
         self.label(f,"手机可调整当前会话，最高帧率由电脑限制。",13,MUTED).pack(anchor="w",padx=17,pady=8)
     def monitor_picker(self,box):
@@ -191,6 +193,10 @@ class Dashboard:
             unselected_color=FIELD,unselected_hover_color=CARD)
         self.theme_picker.set(next(label for label,mode in THEMES.items() if mode==h.cfg["theme"]))
         self.theme_picker.pack(anchor="w",padx=14,pady=(4,12))
+        box=self.card(f,"开发者功能")
+        self.btn(box,"通过 USB 共享电脑",lambda:self.dialog("USB 控制授权",
+            "在手机设置中打开 USB 控制，输入手机上的八位连接码。允许后共享屏幕，并按安全设置开放键鼠。",
+            h.start_usb,"","允许本次 USB 控制")).pack(anchor="w",padx=14,pady=8)
         box=self.card(f,"后台运行")
         self.label(box,"关闭主窗口时",13,MUTED).pack(anchor="w",padx=15)
         self.close_picker=c.CTkSegmentedButton(box,values=["每次询问","最小化到托盘","直接退出"],
@@ -236,7 +242,7 @@ class Dashboard:
         self.dialog("网络配置","新连接使用新配置。更换 MQTT 后请重新配对。")
     def authorize(self,name,identity,code,future,guest=False):
         h=self.h
-        if h.pc or h.paused or self.prompt is not None:future.set_result(None);return
+        if h.usb_task or h.pc or h.paused or self.prompt is not None:future.set_result(None);return
         self.open();w=c.CTkToplevel(self.root,fg_color=BG);self.prompt=w;w.title("访客请求临时协助" if guest else "新设备请求远程控制");w.transient(self.root);w.geometry("455x365")
         w.grab_set();w.lift()
         self.label(w,"▣  "+name,20).pack(anchor="w",padx=24,pady=(20,5))
@@ -265,7 +271,7 @@ class Dashboard:
             self.qr_theme=theme
             index=int(theme=="Dark")
             self.qimage.configure(bg=CARD[index],fg=MUTED[index])
-        live=bool(h.pc and h.pc.connectionState=="connected")
+        live=h.usb_live or bool(h.pc and h.pc.connectionState=="connected")
         mode="已暂停" if h.paused else "已连接" if live else "正在配对" if h.pc or h.pair.state in ("等待电脑授权","正在协商") else h.idle_state
         color={"已连接":GREEN,"等待连接":GREEN,"正在配对":("#294F95","#A4BCFF"),"连接异常":YELLOW}.get(mode,MUTED)
         self.badge.configure(text=mode,text_color=color)

@@ -108,11 +108,12 @@ function openPage(name){
     row(body,'保留连接，继续预览电脑画面。');
     button(body,'退出到设备',()=>{suspendAutoReconnect=true;reset('已结束远程控制');tab('library');});
     row(body,'断开本次会话并返回设备列表。');
+
   }else if(name==='画质'){
     for(const id of ['quality','fps']){
       const wrap=document.createElement('label');wrap.textContent=id==='quality'?'分辨率':'目标帧率';body.append(wrap);
       const select=document.createElement('select');wrap.append(select);
-      const list=id==='quality'?[...el(id).options].map(o=>[o.value,o.text]):[...new Set([30,60,120,240,el('fps').valueAsNumber])].filter(Number.isFinite).sort((a,b)=>a-b).map(f=>[f,f+' FPS']);
+      const list=id==='quality'?[...el(id).options].filter(o=>!o.hidden).map(o=>[o.value,o.text]):[...new Set([30,60,120,240,el('fps').valueAsNumber])].filter(Number.isFinite).sort((a,b)=>a-b).map(f=>[f,f+' FPS']);
       for(const [v,t] of list)select.add(new Option(t,v));
       select.value=el(id).value;
       select.onchange=()=>{el(id).value=select.value;requestSettings();};
@@ -170,7 +171,7 @@ async function applyCursor(m){
 function syncOverlay(){
   const b=videoBounds(),visible=inFull() && !viewOnly && b;
   el('pointerSurface').hidden=!(visible && pointerMode);
-  const watch=Boolean(visible && (pointerMode || virtualMouse));
+  const watch=Boolean(visible && !pc?.usb && (pointerMode || virtualMouse));
   if(watch!==watchingCursor){
     clearCursor();watchingCursor=watch;send({type:'watchCursor',enabled:watch});
   }
@@ -181,7 +182,7 @@ function syncOverlay(){
   }
   el('mousePad').hidden=!(visible && pointerMode && showButtons);
   el('virtualPad').hidden=!(visible && !pointerMode && virtualMouse);
-  el('cursor').hidden=!(visible && (pointerMode || virtualMouse));
+  el('cursor').hidden=!watch;
   if(visible){
     el('cursor').style.left=(b.x+cursorX*b.w)+'px';el('cursor').style.top=(b.y+cursorY*b.h)+'px';
   }

@@ -12,6 +12,14 @@ import org.json.*;
 
 public final class Controller extends Activity {
     private WebView page;
+    private volatile boolean usbCable;
+    private volatile UsbControl usb;
+    private final android.content.BroadcastReceiver cableReceiver=new android.content.BroadcastReceiver(){
+        @Override public void onReceive(android.content.Context context,android.content.Intent state){
+            usbCable=state.getBooleanExtra("connected",false);
+            page.evaluateJavascript("window.usbCableChanged?.("+usbCable+")",null);
+        }
+    };
     private ValueCallback<android.net.Uri[]> fileChoice;
     private String pendingDownload;
     private android.widget.FrameLayout frame;
@@ -63,6 +71,13 @@ public final class Controller extends Activity {
             @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
                 String url = r.getUrl().toString();
                 String name = r.getUrl().getLastPathSegment();
+                UsbControl link=usb;
+                if(link!=null && url.startsWith("https://appassets.androidplatform.net/usb/"+link.code+"/")){
+                    try{
+                        WebResourceResponse image="stream".equals(name)?link.stream():link.image(Integer.parseInt(name));
+                        if(image!=null)return image;
+                    }catch(NumberFormatException ignored){}
+                }
                 if (HOME.equals(url) || (("paho.js".equals(name) || "trust.js".equals(name) || "qr.js".equals(name) || "jsQR.js".equals(name) || "operations.js".equals(name) || "preview.js".equals(name) || "keyboard.js".equals(name))
                     && url.equals("https://appassets.androidplatform.net/" + name))) {
                     try { return new WebResourceResponse(name.endsWith(".js") ? "application/javascript" : "text/html", "utf-8", getAssets().open(name)); }
@@ -72,6 +87,9 @@ public final class Controller extends Activity {
             }
         });
         setContentView(frame);
+        android.content.IntentFilter cableFilter=new android.content.IntentFilter("android.hardware.usb.action.USB_STATE");
+        android.content.Intent stateNow=registerReceiver(cableReceiver,cableFilter);
+        usbCable=stateNow!=null && stateNow.getBooleanExtra("connected",false);
         page.loadUrl(HOME);
     }
     private boolean systemNight(){
@@ -92,6 +110,30 @@ public final class Controller extends Activity {
         getWindow().getDecorView().setSystemUiVisibility(flags);
     }
     public final class LocalLink {
+        @JavascriptInterface public boolean prefersUsb(){
+            return getSharedPreferences("connections",MODE_PRIVATE).getBoolean("preferUsb",true);
+        }
+        @JavascriptInterface public boolean saveUsbPreference(boolean enabled){
+            return getSharedPreferences("connections",MODE_PRIVATE).edit().putBoolean("preferUsb",enabled).commit();
+        }
+        @JavascriptInterface public boolean usbCableConnected(){return usbCable;}
+        @JavascriptInterface public void usbControl(){runOnUiThread(()->{
+            if(usb!=null || !usbCable || isFinishing() || isDestroyed())return;
+            usb=new UsbControl((source,kind,sequence)->runOnUiThread(()->{
+                if(usb!=source || isDestroyed())return;
+                if(kind.equals("end"))usb=null;
+                page.evaluateJavascript("window.usbEvent?.("+JSONObject.quote(kind)+","+JSONObject.quote(source.code)+","+sequence+")",null);
+            }));
+            usb.start();
+        });}
+        @JavascriptInterface public void usbSend(String code,String line){
+            UsbControl link=usb;if(link!=null && link.code.equals(code))link.send(line);
+        }
+        @JavascriptInterface public boolean usbVideoStalled(String code){
+            UsbControl link=usb;
+            return link==null || !link.code.equals(code) || link.videoStalled();
+        }
+        @JavascriptInterface public void usbClose(){runOnUiThread(Controller.this::closeUsb);}
         @JavascriptInterface public void streamRefreshRate(int fps) {
             if (fps != 0 && (fps < 30 || fps > 240)) return;
             runOnUiThread(() -> {
@@ -296,7 +338,13 @@ public final class Controller extends Activity {
         else if(deviceDetailOpen)page.evaluateJavascript("closeDeviceDetail()",null);
         else super.onBackPressed();
     }
+    private void closeUsb(){
+        UsbControl previous=usb;usb=null;
+        if(previous!=null)previous.close();
+    }
     @Override public void onDestroy() {
+        closeUsb();
+        unregisterReceiver(cableReceiver);
         page.destroy();
         super.onDestroy();
     }
