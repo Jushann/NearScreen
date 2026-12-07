@@ -4,7 +4,7 @@ NearScreen 是一款用 Android 手机远程控制 Windows 电脑的远程桌面
 
 ## 运行与升级
 
-从[发布页](https://github.com/Jushann/NearScreen/releases/latest)下载 Windows x64 压缩包和 Android APK。先从系统托盘退出旧版电脑端，再解压并打开 `NearScreen.exe`。本次配套版本为 Windows 1.4.33 和 Android 1.4.33，可覆盖升级。Windows 的配置和可信设备记录保存在当前用户的 `LocalAppData/NearScreen` 目录。
+从[发布页](https://github.com/Jushann/NearScreen/releases/latest)下载 Windows x64 压缩包和 Android APK。先从系统托盘退出旧版电脑端，再解压并打开 `NearScreen.exe`。本次配套版本为 Windows 1.4.33 和 Android 1.4.35，可覆盖升级。Windows 的配置和可信设备记录保存在当前用户的 `LocalAppData/NearScreen` 目录。
 
 ## 扫码
 

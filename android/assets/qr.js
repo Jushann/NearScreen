@@ -1,9 +1,12 @@
 'use strict';
 let cameraStream=null,scanGeneration=0,scanFrame=0;
-let scanAsGuest=false;
+let scanAsGuest=false,scanRequested=false;
+const glassScan=()=>document.documentElement.dataset.ui==='glass';
 const guestPeers=new WeakSet();
 function stopScan(){
-  ++scanGeneration;
+  ++scanGeneration;scanRequested=false;
+  if(document.body.classList.contains('scanning')){document.body.classList.remove('scanning');applyAppearance();}
+  el('scanner').classList.remove('verified');el('torch').hidden=true;el('torch').onclick=null;
   cancelAnimationFrame(scanFrame);
   if(cameraStream)cameraStream.getTracks().forEach(t=>t.stop());
   cameraStream=null;el('camera').srcObject=null;el('scanner').hidden=true;
@@ -12,34 +15,60 @@ function scanStatus(message){
   if(scanAsGuest && !el('guest').hidden)el('guestStatus').textContent=message;
   else status(message);
 }
-function cameraDenied(){stopScan();scanStatus('相机权限未获准，可在应用权限中开启或使用手动配对');}
+function scanError(message){
+  stopScan();scanStatus(message);
+  if(glassScan() && !document.hidden && !el(scanAsGuest?'guest':'home').hidden){
+    document.body.classList.add('scanning');window.Near?.themeSurface?.(true);
+    el('scanner').hidden=false;el('scanHint').textContent=message;
+  }
+}
+function cameraDenied(){if(scanRequested)scanError('相机权限未获准，可从相册选择二维码');}
 async function beginScan(){
-  stopScan();
+  if(!scanRequested)return;
   const generation=scanGeneration,guest=scanAsGuest;
   if(el(guest?'guest':'home').hidden)return;
   try{
     const stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1280}},audio:false});
     if(generation!==scanGeneration){stream.getTracks().forEach(t=>t.stop());return;}
     cameraStream=stream;const video=el('camera');el('scanner').hidden=false;video.srcObject=stream;await video.play();
+    if(generation!==scanGeneration)return;
+    const track=stream.getVideoTracks()[0];
+    el('torch').hidden=!track.getCapabilities?.().torch;
+    el('torch').setAttribute('aria-pressed','false');
+    el('torch').onclick=async()=>{
+      const on=el('torch').getAttribute('aria-pressed')!=='true';
+      try{await track.applyConstraints({advanced:[{torch:on}]});el('torch').setAttribute('aria-pressed',String(on));}
+      catch{el('scanHint').textContent='手电筒暂不可用';}
+    };
     const canvas=document.createElement('canvas'),ctx=canvas.getContext('2d',{willReadFrequently:true});
-    let last=0;
+    let last=0,lastFallback=-600;
     function frame(t){
       if(generation!==scanGeneration)return;
       if(t-last>125 && video.readyState>=2 && video.videoWidth){
-        last=t;const scale=Math.min(1,960/video.videoWidth);
-        canvas.width=Math.round(video.videoWidth*scale);canvas.height=Math.round(video.videoHeight*scale);
-        ctx.drawImage(video,0,0,canvas.width,canvas.height);
+        last=t;let x=0,y=0,w=video.videoWidth,h=video.videoHeight;
+        if(glassScan()){
+          const v=video.getBoundingClientRect(),a=el('scanner').querySelector('.scanAim').getBoundingClientRect();
+          const zoom=Math.max(v.width/w,v.height/h);
+          if(!zoom || !a.width){scanFrame=requestAnimationFrame(frame);return;}
+          x=(a.left-v.left+(w*zoom-v.width)/2)/zoom;y=(a.top-v.top+(h*zoom-v.height)/2)/zoom;
+          w=a.width/zoom;h=a.height/zoom;
+        }
+        const scale=Math.min(1,960/w);
+        if(canvas.width!==Math.round(w*scale))canvas.width=Math.round(w*scale);
+        if(canvas.height!==Math.round(h*scale))canvas.height=Math.round(h*scale);
+        ctx.drawImage(video,x,y,w,h,0,0,canvas.width,canvas.height);
         const pixels=ctx.getImageData(0,0,canvas.width,canvas.height);
         let found=jsQR(pixels.data,pixels.width,pixels.height,{inversionAttempts:'dontInvert'})?.data;
-        if(!found && window.Near && Near.decodeQR){
+        if(!found && window.Near && Near.decodeQR && t-lastFallback>600){
+          lastFallback=t;
           found=Near.decodeQR(canvas.toDataURL('image/jpeg',.85).split(',')[1]);
         }
-        if(found){stopScan();scanned(found,guest);return;}
+        if(found && scanned(found,guest))return;
       }
       scanFrame=requestAnimationFrame(frame);
     }
     scanFrame=requestAnimationFrame(frame);
-  }catch(e){stopScan();scanStatus('无法打开相机：'+e.message);}
+  }catch(e){if(generation!==scanGeneration)return;scanError('无法打开相机：'+e.message);}
 }
 function scanned(value,guest=false){
   try{
@@ -51,19 +80,45 @@ function scanned(value,guest=false){
     if(q.m && new URL(q.m).protocol!=='wss:')throw Error('需要加密的信令地址');
     if(q.s && !/^stun:[^\s]+$/.test(q.s))throw Error('无效的 STUN 地址');
     if(guest && q.guest!==true)throw Error('请更新电脑端以使用访客协助');
-    start({guest,id:q.i,name:'扫码电脑',hosts:q.h,cloud:!!q.m,mqtt:q.m,stun:q.s,qr:q},'qr');
-  }catch(e){scanStatus(e.message);}
+    const connect=()=>{stopScan();start({guest,id:q.i,name:'扫码电脑',hosts:q.h,cloud:!!q.m,mqtt:q.m,stun:q.s,qr:q},'qr');};
+    if(glassScan() && !el('scanner').hidden){
+      const generation=scanGeneration;
+      el('scanner').classList.add('verified');el('scanHint').textContent='二维码已识别，准备配对';
+      if(document.documentElement.dataset.haptic==='true')window.Near?.glassHaptic?.();
+      setTimeout(()=>{if(generation===scanGeneration)connect();},240);
+    }else connect();
+    return true;
+  }catch(e){if(glassScan())el('scanHint').textContent=e.message;scanStatus(e.message);return false;}
 }
 function requestScan(guest){
   stopScan();scanAsGuest=guest;
   if(guest && pc){scanStatus('请先结束当前连接。');return;}
   const container=guest?el('guestCard'):el('scan').parentElement;
-  container.append(el('scanner'));scanStatus('正在打开相机…');
+  el('scanManual').hidden=guest;scanRequested=true;
+  (glassScan()?document.body:container).append(el('scanner'));
+  if(glassScan()){document.body.classList.add('scanning');window.Near?.themeSurface?.(true);el('scanner').hidden=false;el('scanHint').textContent='将电脑端二维码放入框内';}
+  scanStatus('正在打开相机…');
   if(window.Near && Near.scanCamera)Near.scanCamera();else beginScan();
 }
 el('scan').onclick=()=>requestScan(false);
 el('guestScan').onclick=()=>requestScan(true);
-el('cancelScan').onclick=stopScan;
+el('cancelScan').onclick=el('scanBack').onclick=stopScan;
+el('scanManual').onclick=()=>{stopScan();el('start').scrollIntoView({block:'center'});el('start').focus({preventScroll:true});};
+el('album').onclick=()=>{stopScan();el('qrPhoto').click();};
+el('qrPhoto').onchange=async e=>{
+  const file=e.target.files[0],guest=scanAsGuest;e.target.value='';
+  if(!file)return;
+  try{
+    const bitmap=await createImageBitmap(file),canvas=document.createElement('canvas');
+    const scale=Math.min(1,1600/Math.max(bitmap.width,bitmap.height));
+    canvas.width=Math.max(1,Math.round(bitmap.width*scale));canvas.height=Math.max(1,Math.round(bitmap.height*scale));
+    const ctx=canvas.getContext('2d');ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);bitmap.close();
+    const pixels=ctx.getImageData(0,0,canvas.width,canvas.height);
+    const code=jsQR(pixels.data,pixels.width,pixels.height)?.data;
+    if(!code)throw Error('图片中未找到配对二维码，请重新扫码或选择其他图片');
+    scanned(code,guest);
+  }catch(error){scanStatus(error.message);el('scanHint').textContent=error.message;}
+};
 document.addEventListener('visibilitychange',()=>{if(document.hidden)stopScan();});
 
 async function deviceIdentity(){

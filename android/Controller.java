@@ -35,9 +35,15 @@ public final class Controller extends Activity {
         frame.addView(page);
         updateSurface();
         frame.setOnApplyWindowInsetsListener((v, insets) -> {
-            if (immersive) v.setPadding(0,0,0,0);
+            if (immersive || glassStyle()) v.setPadding(0,0,0,0);
             else v.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
                          insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
+            float density=getResources().getDisplayMetrics().density;
+            if(glassStyle() && !immersive){
+                safeArea=new int[]{Math.round(insets.getSystemWindowInsetTop()/density),Math.round(insets.getSystemWindowInsetRight()/density),
+                    Math.round(insets.getSystemWindowInsetBottom()/density),Math.round(insets.getSystemWindowInsetLeft()/density)};
+            }else safeArea=new int[4];
+            publishInsets();
             return insets.consumeSystemWindowInsets();
         });
         page.getSettings().setJavaScriptEnabled(true);
@@ -48,6 +54,30 @@ public final class Controller extends Activity {
         page.getSettings().setMediaPlaybackRequiresUserGesture(false);
         page.setKeepScreenOn(true);
         page.setWebChromeClient(new WebChromeClient(){
+            private boolean glassDialog(String message, JsResult result, boolean confirm){
+                if("classic".equals(getSharedPreferences("appearance", MODE_PRIVATE).getString("uiStyle","glass")))return false;
+                android.app.AlertDialog.Builder builder=new android.app.AlertDialog.Builder(Controller.this,
+                        darkSurface?android.R.style.Theme_Material_Dialog_Alert:android.R.style.Theme_Material_Light_Dialog_Alert).setMessage(message)
+                        .setPositiveButton(android.R.string.ok,(dialog,which)->result.confirm())
+                        .setOnCancelListener(dialog->result.cancel());
+                if(confirm)builder.setNegativeButton(android.R.string.cancel,(dialog,which)->result.cancel());
+                android.app.AlertDialog dialog=builder.show();
+                float density=getResources().getDisplayMetrics().density;
+                android.graphics.drawable.GradientDrawable surface=new android.graphics.drawable.GradientDrawable(
+                        android.graphics.drawable.GradientDrawable.Orientation.TL_BR,darkSurface?new int[]{0xff293b58,0xff1c213a}:new int[]{0xfff7faff,0xffe4effc});
+                surface.setCornerRadius(24*density);surface.setStroke(Math.max(1,Math.round(density)),0xff536786);
+                dialog.getWindow().setBackgroundDrawable(surface);
+                int accent=darkSurface?0xffaadaff:0xff235a8a;
+                dialog.getButton(-1).setTextColor(accent);
+                if(confirm)dialog.getButton(-2).setTextColor(accent);
+                return true;
+            }
+            @Override public boolean onJsConfirm(WebView view,String url,String message,JsResult result){
+                return glassDialog(message,result,true);
+            }
+            @Override public boolean onJsAlert(WebView view,String url,String message,JsResult result){
+                return glassDialog(message,result,false);
+            }
             @Override public boolean onShowFileChooser(WebView v, ValueCallback<android.net.Uri[]> cb, FileChooserParams params){
                 if(fileChoice!=null)fileChoice.onReceiveValue(null);
                 fileChoice=cb;
@@ -67,6 +97,7 @@ public final class Controller extends Activity {
             }
         });
         page.setWebViewClient(new WebViewClient() {
+            @Override public void onPageFinished(WebView v,String url){publishInsets();}
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) { return true; }
             @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
                 String url = r.getUrl().toString();
@@ -78,10 +109,10 @@ public final class Controller extends Activity {
                         if(image!=null)return image;
                     }catch(NumberFormatException ignored){}
                 }
-                if (HOME.equals(url) || (("paho.js".equals(name) || "trust.js".equals(name) || "qr.js".equals(name) || "jsQR.js".equals(name) || "operations.js".equals(name) || "preview.js".equals(name) || "keyboard.js".equals(name))
+                if (HOME.equals(url) || (("paho.js".equals(name) || "trust.js".equals(name) || "qr.js".equals(name) || "jsQR.js".equals(name) || "operations.js".equals(name) || "preview.js".equals(name) || java.util.Arrays.asList("keyboard.js","glass.js","glass.css","brand.webp","mascot.webp","preview-glass.webp","preview-classic.webp").contains(name))
                     && url.equals("https://appassets.androidplatform.net/" + name))) {
-                    try { return new WebResourceResponse(name.endsWith(".js") ? "application/javascript" : "text/html", "utf-8", getAssets().open(name)); }
-                    catch (IOException e) { throw new IllegalStateException(e); }
+                    try { return new WebResourceResponse(name.endsWith(".js") ? "application/javascript" : name.endsWith(".css") ? "text/css" : name.endsWith(".webp") ? "image/webp" : "text/html", "utf-8", getAssets().open(name)); }
+                    catch (IOException e) { return new WebResourceResponse("text/plain","utf-8",404,"Not Found",java.util.Collections.emptyMap(),new ByteArrayInputStream(new byte[0])); }
                 }
                 return new WebResourceResponse("text/plain", "utf-8", new ByteArrayInputStream(new byte[0]));
             }
@@ -100,6 +131,14 @@ public final class Controller extends Activity {
         super.onConfigurationChanged(config);
         page.evaluateJavascript("window.applyAppearance?.()",null);
     }
+    private int[] safeArea=new int[4];
+    private void publishInsets(){
+        String[] sides={"top","right","bottom","left"};
+        StringBuilder script=new StringBuilder();
+        for(int i=0;i<4;i++)script.append("document.documentElement.style.setProperty('--safe-").append(sides[i]).append("','").append(safeArea[i]).append("px');");
+        page.evaluateJavascript(script.toString(),null);
+    }
+    private boolean glassStyle(){return !"classic".equals(getSharedPreferences("appearance",MODE_PRIVATE).getString("uiStyle","glass"));}
     private void updateSurface(){
         int surfaceColor = immersive ? 0xff000000 : darkSurface ? 0xff12181e : 0xfff5f8fa;
         frame.setBackgroundColor(surfaceColor);
@@ -107,7 +146,16 @@ public final class Controller extends Activity {
         getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(surfaceColor));
         int flags = immersive ? View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
                 : darkSurface ? 0 : View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+        boolean glass=glassStyle();
+        if(glass && !immersive)flags|=View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
+        getWindow().setStatusBarColor(glass?0:surfaceColor);
+        getWindow().setNavigationBarColor(glass?0:surfaceColor);
+        if(android.os.Build.VERSION.SDK_INT>=29){
+            getWindow().setNavigationBarContrastEnforced(false);
+            getWindow().setStatusBarContrastEnforced(false);
+        }
         getWindow().getDecorView().setSystemUiVisibility(flags);
+        frame.requestApplyInsets();
     }
     public final class LocalLink {
         @JavascriptInterface public boolean prefersUsb(){
@@ -195,6 +243,17 @@ public final class Controller extends Activity {
             });
         }
         @JavascriptInterface public boolean systemDark(){return systemNight();}
+        @JavascriptInterface public String uiStyle(){
+            return getSharedPreferences("appearance",MODE_PRIVATE).getString("uiStyle","");
+        }
+        @JavascriptInterface public void saveUiStyle(String style){
+            if("classic".equals(style)||"glass".equals(style))
+                getSharedPreferences("appearance",MODE_PRIVATE).edit().putString("uiStyle",style).commit();
+        }
+        @JavascriptInterface public boolean motionAllowed(){
+            return android.provider.Settings.Global.getFloat(getContentResolver(),android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,1f)>0;
+        }
+        @JavascriptInterface public void glassHaptic(){runOnUiThread(()->page.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY));}
         @JavascriptInterface public void themeSurface(boolean dark){runOnUiThread(()->{darkSurface=dark;updateSurface();});}
         @JavascriptInterface public void fullScreen(boolean enable) {
             runOnUiThread(() -> {
@@ -333,6 +392,11 @@ public final class Controller extends Activity {
         if(code==17)page.evaluateJavascript(results.length>0 && results[0]==android.content.pm.PackageManager.PERMISSION_GRANTED?"beginScan()":"cameraDenied()",null);
     }
     @Override public void onBackPressed() {
+        page.evaluateJavascript("window.closeGlassOverlay?.() || false", result->{
+            if(!"true".equals(result))normalBack();
+        });
+    }
+    private void normalBack(){
         if (toolsPageOpen) page.evaluateJavascript("closeMoreTools()", null);
         else if (immersive) page.evaluateJavascript("backFromFullscreen()", null);
         else if(deviceDetailOpen)page.evaluateJavascript("closeDeviceDetail()",null);
