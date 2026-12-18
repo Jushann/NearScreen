@@ -323,6 +323,7 @@ class Host:
         self.peer_name=""
         self.qr_session=None
         self.idle_state="等待连接"
+        self.metric_values=("N/A",)*6
         self.metrics="FPS N/A   ·   分辨率 N/A   ·   码率 N/A   ·   RTT N/A   ·   丢包 N/A   ·   编码 N/A"
         self.previous_stats=None
         self.sender=None
@@ -355,8 +356,8 @@ class Host:
     def show_log(self):
         directory=Path(self.cfg["logs"]) if self.cfg["logs"] else self.cfg.path.parent
         self.audit("查看安全日志")
-        w=customtkinter.CTkToplevel(self.root);w.title("安全日志");w.geometry("640x420")
-        box=customtkinter.CTkTextbox(w);box.pack(fill="both",expand=True,padx=10,pady=10)
+        w=self.ui.window(self.root,fg_color=self.ui.bg);w.title("安全日志");w.geometry("640x420")
+        box=self.ui.textbox(w);box.pack(fill="both",expand=True,padx=10,pady=10)
         try:
             with (directory/"security.log").open("rb") as f:
                 f.seek(0,2);f.seek(max(0,f.tell()-65536))
@@ -474,6 +475,7 @@ class Host:
             rtt=getattr(remote,"roundTripTime",None)
             ms=f"{rtt*1000:.0f} ms" if rtt is not None else "N/A"
             loss=f"{remote.fractionLost*100/256:.1f}%" if remote else "N/A"
+            self.metric_values=(f"{(self.sent_frames-old[2])/span:.1f}",res,f"{(out.bytesSent-old[1])*8/span/1e6:.2f} Mbps",ms,loss,fmt)
             self.metrics=f"{(self.sent_frames-old[2])/span:.1f} FPS   ·   {res}   ·   {(out.bytesSent-old[1])*8/span/1e6:.2f} Mbps\nRTT {ms}   ·   丢包 {loss}   ·   {fmt} / {self.track.capture_method}"
             if self.route()=="P2P" and remote and span > 0:
                 self.track.adapt_wan((self.sent_frames-old[2])/span, remote.fractionLost/256)
@@ -517,6 +519,7 @@ class Host:
         self.qr_session=None
         if self.pc:self.audit("远控会话结束")
         self.peer_name="";self.started=None;self.previous_stats=None;self.sent_frames=0
+        self.metric_values=("N/A",)*6
         self.metrics="FPS N/A   ·   分辨率 N/A   ·   码率 N/A   ·   RTT N/A   ·   丢包 N/A   ·   编码 N/A"
         self.idle_state="连接异常" if any(x in message for x in ("异常","失败","无法")) else "已停止共享"
         old, self.pc = self.pc, None

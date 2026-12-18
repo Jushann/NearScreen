@@ -47,6 +47,7 @@ class GpuDesktop:
         self.process = None
         self.config = None
         self.buffer = bytearray()
+        self.output_size = None
 
     async def close(self):
         if self.process is not None:
@@ -83,6 +84,7 @@ class GpuDesktop:
                     "-bf","0","-aud","1","-g",str(fps),"-b:v",str(bitrate),"-profile:v","baseline",
                     "-flush_packets","1","-f","h264","pipe:1",stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.DEVNULL,creationflags=subprocess.CREATE_NO_WINDOW)
+                self.output_size = w,h
                 return
         raise OSError("Display output unavailable")
 

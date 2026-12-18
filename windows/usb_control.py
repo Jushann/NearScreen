@@ -126,6 +126,8 @@ async def share(host, code, mouse, keyboard, desktop_factory):
         async def video():
             nonlocal bounds, reported, accelerated, failed, gpu_failed
             deadline = time.monotonic()
+            sample_start=deadline
+            frames=payload_bytes=0
             while True:
                 if accelerated:
                     async with asyncio.timeout(10):
@@ -138,6 +140,7 @@ async def share(host, code, mouse, keyboard, desktop_factory):
                     packed = (list(USB_SIZES).index(quality) + 1) * 256 + fps
                     writer.write((-packed).to_bytes(4, "big", signed=True))
                     reported = quality, fps
+                frame=None
                 if accelerated:
                     try:
                         frame = None
@@ -168,6 +171,17 @@ async def share(host, code, mouse, keyboard, desktop_factory):
                         await jpeg_ack.wait()
                 async with asyncio.timeout(10):
                     await writer.drain()
+                if frame:
+                    frames+=1
+                    payload_bytes+=len(frame)
+                now=time.monotonic()
+                span=now-sample_start
+                if span>=1:
+                    dims=(gpu.output_size if not gpu_failed else (encoder.config or ())[:2]) if accelerated else None
+                    host.metric_values=(f"{frames/span:.1f}",f"{dims[0]}×{dims[1]}" if dims else "N/A",
+                                        f"{payload_bytes*8/span/1e6:.2f} Mbps","N/A","N/A","H.264" if accelerated else "JPEG")
+                    frames=payload_bytes=0
+                    sample_start=now
                 if accelerated and not gpu_failed:
                     continue  # DXGI already clocks the capture source.
                 deadline = max(time.monotonic(), deadline + 1/fps)

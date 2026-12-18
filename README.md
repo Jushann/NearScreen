@@ -4,7 +4,15 @@ NearScreen 是一款用 Android 手机远程控制 Windows 电脑的远程桌面
 
 ## 运行与升级
 
-从[发布页](https://github.com/Jushann/NearScreen/releases/latest)下载 Windows x64 压缩包和 Android APK。先从系统托盘退出旧版电脑端，再解压并打开 `NearScreen.exe`。本次配套版本为 Windows 1.4.33 和 Android 1.4.35，可覆盖升级。Windows 的配置和可信设备记录保存在当前用户的 `LocalAppData/NearScreen` 目录。
+从[发布页](https://github.com/Jushann/NearScreen/releases/latest)下载 Windows x64 压缩包和 Android APK。当前配套版本为 Windows 1.4.36 和 Android 1.4.35。已有 Android 1.4.35 的用户只需更新电脑端。
+
+先从系统托盘退出旧版电脑端，再将 ZIP 中的 `NearScreen.exe` 解压到原安装目录并启动。使用桌面快捷方式时，请确认它指向刚解压的文件。配置和可信设备记录保存在当前用户的 `LocalAppData/NearScreen` 目录。
+
+## Windows 1.4.36 更新
+
+- 首页集中显示扫码配对、共享状态与六项实时指标。USB 会话也能查看发送帧率和码率，无法取得的指标显示 `N/A`。
+- 在「设置 → 外观」切换 Liquid Glass 或 Classic。新版支持日间、夜间和跟随系统，提供自动、极致、均衡、流畅、关闭五档玻璃渲染质量。
+- 更新分段选择器、开关、下拉菜单、按钮和输入框。改进设置页滚动时的裁剪和刷新，修复切换界面后遗留的滚轮回调。
 
 ## 扫码
 
@@ -40,3 +48,5 @@ STUN 与可选的 TURN 在设置页配置。TURN 用户和密码保存在本机�
 
 python -m unittest discover -s windows/tests -p "test_*.py" -v
 Windows 桌面端到端测试脚本为 windows/tests/integration_ui.py，需要可见桌面、Microsoft Edge，以及 playwright 和 zxing-cpp。运行时保持测试窗口可见；脚本从窗口读取实际二维码，验证授权、拒绝、视频、设备重连及撤销。测试使用独立临时信任库及端口 43730。
+
+在 Windows 可见桌面运行 `python windows/tests/integration_scroll.py`，可检查滚轮和滚动条、窗口缩放、日夜主题、控件交互与 Classic 切换。可在命令末尾指定截图输出目录。
