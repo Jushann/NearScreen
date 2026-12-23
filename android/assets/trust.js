@@ -170,7 +170,7 @@ el('devForget').onclick=async()=>{
   if(!id||!confirm('忘记这台电脑？下次连接需要重新配对。'))return;
   const selected=libraryRows.find(row=>row.id===id);if(!selected)return;
   const ids=libraryRows.filter(row=>sameComputer(row,selected)).map(row=>row.id);
-  if(ids.includes(currentDevice))reset('已断开');
+  if(ids.includes(currentDevice)||ids.includes(recovery?.id))disconnectUser();
   await dbOp('readwrite',s=>ids.map(key=>s.delete(key)).pop());await renderDevices();
 };
 setInterval(()=>{if(!document.hidden&&!el('library').hidden)refreshLibrary().catch(()=>{});},8000);
@@ -184,6 +184,7 @@ async function handleTrustMessage(raw,peer){
   const m=JSON.parse(raw);
   if(m.type==='deviceCard' && pc===peer && currentDevice===m.id){await storeCard(m.id,m);return;}
   if(m.type==='revoked'  && m.id===currentDevice){
+    peer.ended=true;cancelRecovery();
     await dbOp('readwrite',s=>s.delete(m.id));await renderDevices();return;
   }
   if(m.type!=='trusted' || !/^[0-9a-f]{32}$/.test(m.id) || typeof m.name!=='string' || !Array.isArray(m.hosts))return;
@@ -191,7 +192,9 @@ async function handleTrustMessage(raw,peer){
   if(pc!==peer)return;
   const row={id:m.id,name:m.name,hostId:/^[0-9a-f]{32}$/.test(m.hostId)?m.hostId:null,key,hosts:m.hosts,mqtt:m.mqtt,stun:m.stun,cloud:m.cloud===true,seq:0};
   await dbOp('readwrite',s=>s.put(row));
-  localStorage.lastPC=m.id;currentDevice=m.id;send({type:'deviceCard'});
+  if(pc!==peer)return;peer.savedId=m.id;localStorage.lastPC=m.id;currentDevice=m.id;
+  if(peer.features?.includes('clipboard'))syncPolicies();
+  send({type:'deviceCard'});
   await renderDevices();status('已记住 '+m.name+'，下次打开将自动连接');
 }
 async function nextSequence(id){
@@ -264,7 +267,7 @@ async function trustedAnswer(d,offer,peer,phase){
   if(!d.cloud || !offer.stun)throw Error('此设备仅允许局域网重连');
   return cloudExchange(d,await requestFor(d,offer),peer);
 }
-let suspendAutoReconnect=false;
+let suspendAutoReconnect=localStorage.resumePaused==='1';
 const usbAvailable=typeof window.Near?.usbControl==='function';
 let preferUsb=usbAvailable && Near.prefersUsb();
 let usbAttached=usbAvailable && Near.usbCableConnected();
@@ -286,7 +289,9 @@ function stopUsb(){
 // One USB response carries length-prefixed Annex B access units throughout the session.
 async function usbVideo(peer){
   if(!window.VideoDecoder || !window.MediaStreamTrackGenerator){peer.jpegReason='WebView 不支持视频轨道';return;}
-  const config={codec:'avc1.420034',optimizeForLatency:true,hardwareAcceleration:'prefer-hardware'};
+  const tags=['avc1.420034','hvc1.1.6.L153.B0','av01.0.12M.08'],names=['h264','hevc','av1'];
+  const config={codec:tags[0],optimizeForLatency:true,hardwareAcceleration:'prefer-hardware'};
+  let format=-1, generation=0;
   let decoder,writer,track,watchdog;
   const abort=new AbortController();
   function fallback(error){
@@ -306,9 +311,19 @@ async function usbVideo(peer){
     let credits=0,frames=0,lastShown=null,previous=performance.now(),lastOutput=0,firstInput=0;
     const video=el('screen');
     watchdog=setInterval(()=>{
+      if(peer.nativeHdr){lastOutput=performance.now();return;}
       if(firstInput && performance.now()-(lastOutput || firstInput)>3500)fallback();
     },1000);
-    decoder=new VideoDecoder({error:fallback,output(frame){
+    function rebuild(id){
+      const epoch=++generation;
+      if(decoder && decoder.state!=='closed')decoder.close();
+      format=id;firstInput=lastOutput=0;
+      decoder=new VideoDecoder({error:error=>{
+        if(epoch!==generation || pc!==peer)return;
+        if(!format)return fallback(error);
+        nsSend('videoError',{codec:names[id]});format=-1;
+      },output(frame){
+      if(epoch!==generation){frame.close();return;}
       if(pc!==peer || abort.signal.aborted){frame.close();return;}
       lastOutput=performance.now();
       if(peer.avcTrack!==track){
@@ -329,12 +344,22 @@ async function usbVideo(peer){
         const stats=video.getVideoPlaybackQuality();
         const shown=stats.totalVideoFrames-stats.droppedVideoFrames;
         const rate=count=>Math.round(count*1000/(now-previous));
-        el('received').textContent='USB H.264 · '+width+' × '+height+' · 解码 '+rate(frames)+' fps'+
+        el('received').textContent='USB '+codecLabels[names[id]]+' · '+width+' × '+height+' · 解码 '+rate(frames)+' fps'+
           (lastShown===null?'':' · 渲染估算 '+rate(shown-lastShown)+' fps');
         frames=0;lastShown=shown;previous=now;
       }
     }});
-    decoder.configure(config);
+      decoder.configure({...config,codec:tags[id]});
+      const candidate=decoderCaps[names[id]]?.decoder;
+      nsSend('decoder',{name:'WebCodecs / '+codecLabels[names[id]]+(candidate?' · 候选 '+candidate:'')});
+    }
+    const handshake={...featureOffer(),decode:{...decoderCaps}};
+    for(let i=0;i<tags.length;i++){
+      if(!(await VideoDecoder.isConfigSupported({...config,codec:tags[i]})).supported)delete handshake.decode[names[i]];
+    }
+    if(pc!==peer)return;
+    handshake.features=['display','codec','hdr'];
+    nsSend('hello',handshake);
     const response=fetch('/usb/'+peer.code+'/stream',{signal:abort.signal});
     Near.usbSend(peer.code,JSON.stringify({type:'usbAvc'}));
     const reader=(await response).body.getReader();
@@ -347,12 +372,19 @@ async function usbVideo(peer){
       let offset=0;
       while(offset+4<=data.length){
         const length=new DataView(data.buffer,data.byteOffset+offset,4).getUint32(0);
-        if(length<2 || length>4194304)throw Error('video packet length');
+        if(length<2 || length>16777216)throw Error('video packet length');
         if(offset+4+length>data.length)break;
         offset+=4;
+        const id=(data[offset]>>1)&3,key=(data[offset]&1)!==0;
+        if(id>2)throw Error('未知 USB 视频格式');
+        if(id!==format){
+          if(!key&&!firstInput)firstInput=performance.now();
+          if(!key){Near.usbSend(peer.code,'AVC_OK');offset+=length;continue;}
+          rebuild(id);
+        }
         timestamp+=Math.round(1000000/(peer.targetFps || 30));
         if(!firstInput)firstInput=performance.now();
-        decoder.decode(new EncodedVideoChunk({type:data[offset]?'key':'delta',timestamp,
+        decoder.decode(new EncodedVideoChunk({type:key?'key':'delta',timestamp,
           data:data.subarray(offset+1,offset+length)}));
         offset+=length;
       }
@@ -367,6 +399,9 @@ async function usbVideo(peer){
     if(pc===peer && peer.avcTrack){peer.avcTrack=null;el('screen').srcObject=peer.stream;}
   }
 }
+window.usbExtension=(code,payload)=>{
+  if(pc?.usb && pc.code===code)featureMessage(JSON.parse(payload),pc);
+};
 window.usbEvent=(kind,code,sequence)=>{
   if(kind==='end'){
     if(code!==usbCode)return;
@@ -408,13 +443,13 @@ window.usbEvent=(kind,code,sequence)=>{
       if(keys[e.type]){
         const [mods,key]=keys[e.type];raw=JSON.stringify({type:'keyStroke',mods:mods?mods.split('+'):[],key});
       }
-      if(inputActions.has(e.type))Near.usbSend(code,raw);
+      if(inputActions.has(e.type)||e.type==="ns")Near.usbSend(code,raw);
     }};
     el('remote').hidden=false;el('pair').hidden=true;el('stop').hidden=false;
     tab('home');el('sessionTitle').textContent='正在控制桌面';status('已连接 · USB');
     advanced=dragCap=shellTools=keyboardReady=true;renderRail();renderTools();
     el('quality').closest('.streamOpts').hidden=false;
-    requestSettings(true);refreshUsbChoice();
+    initFeatures(peer);requestSettings(true);refreshUsbChoice();
   }
   const peer=pc,image=new Image();
   image.onload=()=>{
@@ -457,11 +492,12 @@ el('preferUsb').onchange=()=>{
 };
 refreshUsbChoice();
 async function resumeTrusted(){
-  if(offerUsb() || suspendAutoReconnect)return;
+  if(recovery || offerUsb() || suspendAutoReconnect || !reconnectSwitch.checked)return;
   if(document.hidden || pc || !el("scanner").hidden)return;
   const rows=await renderDevices();
   const last=rows.find(r=>r.id===localStorage.lastPC) || (rows.length===1 && rows[0]);
-  if(last && !pc && !document.hidden && !suspendAutoReconnect && !(preferUsb && usbAttached))start(last);
+  if(last && !pc && !document.hidden && !suspendAutoReconnect && reconnectSwitch.checked &&
+     !recovery && el('scanner').hidden && !(preferUsb && usbAttached))start(last,'lan',null,false,true);
 }
 function onVisible(){resumeTrusted().catch(()=>status('可信设备存储不可用，可手动配对'));}
 document.addEventListener('visibilitychange',onVisible);

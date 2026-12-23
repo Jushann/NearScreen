@@ -55,6 +55,10 @@ function runPreviewTool(id){
   closeMoreTools();
   if(deviceSelection){enterDevice(id);return;}
   if(id==='watch'){if(!viewOnly)toggleView();fullControl(true);return;}
+  if(id==='file'&&pc?.features?.includes('file')){
+    if(viewOnly||!pc.files){toolStatus('请关闭仅观看，并在电脑安全页允许文件传输及远程键盘。');return;}
+    showTransfers();return;
+  }
   if(!previewCap){toolStatus(pc?.usb?'当前 USB 共享端不支持此工具。':'此工具需要新版电脑端及电脑端键盘授权。');return;}
   if(viewOnly){toolStatus('请先在全屏操作菜单中关闭「仅观看」。');return;}
   if(id==='file'){el('filePanel').hidden=!el('filePanel').hidden;return;}

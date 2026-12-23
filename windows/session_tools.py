@@ -24,6 +24,7 @@ def pick_path(receive, suggested):
 class SessionTools:
     def __init__(self, allowed, control):
         self.allowed = allowed
+        self.files_allowed = allowed
         self.control = control
         self.busy = False
         self.file = None
@@ -51,7 +52,7 @@ class SessionTools:
             self.busy = False
 
     def attach(self, ch):
-        if self.busy or self.file or not self.allowed():
+        if self.busy or self.file or not self.files_allowed():
             ch.close()
             return
         self.file = ch
@@ -59,7 +60,7 @@ class SessionTools:
 
         @ch.on("message")
         def message(data):
-            if queue.full() or len(data) > CHUNK or not self.allowed():
+            if queue.full() or len(data) > CHUNK or not self.files_allowed():
                 ch.close()
             else:
                 queue.put_nowait(data)
@@ -68,7 +69,7 @@ class SessionTools:
             try:
                 async def read():
                     value = await asyncio.wait_for(queue.get(), 90)
-                    if not self.allowed():
+                    if not self.files_allowed():
                         raise ValueError()
                     return value
                 meta = json.loads(await read())
@@ -88,7 +89,7 @@ class SessionTools:
                     path = await asyncio.to_thread(pick_path, receive, suggested)
                 finally:
                     self.busy = False
-                if not path or not self.allowed() or ch.readyState != "open":
+                if not path or not self.files_allowed() or ch.readyState != "open":
                     return
                 if receive:
                     data = bytearray()

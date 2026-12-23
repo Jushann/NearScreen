@@ -12,6 +12,9 @@ import java.util.concurrent.ArrayBlockingQueue;
 /** A single cable session. Only adbd may open the one-time local socket. */
 final class UsbControl {
     interface Events { void event(UsbControl source, String kind, int sequence); }
+    interface Extension { void receive(UsbControl source, String payload); }
+    private final Extension extension;
+    private final HdrOutput hdr;
     final String code=String.format(Locale.ROOT,"%08d",new SecureRandom().nextInt(100000000));
     private final Events events;
     private final ArrayBlockingQueue<String> outgoing=new ArrayBlockingQueue<>(128);
@@ -37,7 +40,7 @@ final class UsbControl {
         response.setResponseHeaders(java.util.Collections.singletonMap("Cache-Control","no-store"));
         return response;
     }
-    UsbControl(Events events){this.events=events;}
+    UsbControl(Events events,Extension extension,HdrOutput hdr){this.hdr=hdr;this.events=events;this.extension=extension;}
     void start(){new Thread(this::receive,"USB desktop").start();}
     synchronized WebResourceResponse image(int id){
         if(closed || id!=sequence || jpeg==null)return null;
@@ -50,7 +53,7 @@ final class UsbControl {
             discardVideo=true;
             try{videoInput.close();}catch(IOException ignored){}
         }
-        if(!closed && line.length()<=1024 && line.indexOf('\n')<0 && !outgoing.offer(line))close();
+        if(!closed && line.length()<=8192 && line.indexOf('\n')<0 && !outgoing.offer(line))close();
     }
     private void receive(){
         try(LocalServerSocket listener=new LocalServerSocket("nearscreen.usb."+code)){
@@ -76,6 +79,20 @@ final class UsbControl {
                 DataOutputStream video=new DataOutputStream(videoOutput);
                 while(!closed){
                     int n=in.readInt();
+                    if(n == -2002){
+                        int length=in.readInt();
+                        if(length<31||length>24606)throw new IOException();
+                        byte[] data=new byte[length];in.readFully(data);lastPacket=android.os.SystemClock.elapsedRealtime();
+                        hdr.cable(data);
+                        continue;
+                    }
+                    if(n == -2001){
+                        int length=in.readInt();
+                        if(length<=0 || length>65536)throw new IOException();
+                        byte[] payload=new byte[length];in.readFully(payload);
+                        extension.receive(this,new String(payload,StandardCharsets.UTF_8));
+                        continue;
+                    }
                     if(n == -2000){
                         int size=in.readInt();
                         if(size<2 || size>4*1024*1024)throw new IOException();

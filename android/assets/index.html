@@ -123,7 +123,7 @@ button.devCard{display:flex;align-items:stretch;width:100%;padding:0;margin:0 0 
 #devActions{margin-bottom:10px}#devHero{display:block;width:100%;aspect-ratio:16/9;padding:0;border-radius:0;color:white;overflow:hidden}
 #devHero span{position:absolute;inset:auto 0 0;padding:24px 4px 13px;background:linear-gradient(transparent,#000b);font-size:19px}
 #devTools{display:grid;grid-template-columns:repeat(4,1fr);padding:9px 0}#devTools button{display:grid;justify-items:center;gap:4px;border-radius:0;padding:4px 0;background:transparent;color:var(--ink);font-size:14px;border-right:1px solid var(--line)}#devTools button:last-child{border:0}
-</style><link rel="stylesheet" href="glass.css">
+#jobList article{padding:12px 0;border-top:1px solid #82a8d644;overflow-wrap:anywhere}#jobList progress{width:100%;height:6px;accent-color:var(--accent,#508cec)}#jobList button{margin-right:8px}#streamFiles label{display:flex;justify-content:space-between;align-items:center;margin-top:12px}#recovery{position:fixed;top:calc(var(--safe-top,0px) + 14px);left:50%;transform:translateX(-50%);z-index:99999;width:min(92vw,460px);padding:12px 16px;display:flex;gap:8px;align-items:center;box-shadow:0 8px 38px #0003}#recovery span{flex:1}#recovery button{padding:9px 12px}#recovery[hidden]{display:none}#liveVoice:not([hidden]){position:fixed;top:calc(var(--safe-top,0px) + 5px);left:50%;transform:translateX(-50%);z-index:100001;background:#702533e8;color:white;border:1px solid #ffbbc45c;border-radius:40px;font-size:12px;padding:7px 15px;box-shadow:0 3px 12px #0003}#micLevel,#drawerBody input[type=range]{width:100%;height:18px;accent-color:var(--accent,#61baf7)}#drawerBody input[type=range]{padding:0;min-height:32px}html.nativeHDR,html.nativeHDR body.immersive,html.nativeHDR body.immersive #stage{background:transparent!important}html.nativeHDR body.immersive #screen{opacity:0}html.nativeHDR body.immersive>:not(#stage):not(#liveVoice):not(#recovery):not(#glassMenu){visibility:hidden}html.nativeHDR body.immersive::before,html.nativeHDR body.immersive::after{display:none!important}</style><link rel="stylesheet" href="glass.css">
 <script>document.documentElement.dataset.ui=(window.Near?.uiStyle?.() || localStorage.getItem('uiStyle'))==='classic'?'classic':'glass';</script>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><filter id="glassRim" x="0%" y="0%" width="100%" height="100%"><feTurbulence type="fractalNoise" baseFrequency=".016 .06" numOctaves="1" result="ripple"/><feDisplacementMap in="SourceGraphic" in2="ripple" scale="4" xChannelSelector="R" yChannelSelector="G"/></filter><symbol id="icon-exit" viewBox="0 0 24 24"><path d="M13 4H5v16h8 M10 12h11m-4-4 4 4-4 4" stroke="currentColor" fill="none" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol><symbol id="icon-rotate" viewBox="0 0 24 24"><path d="M4 9a8 8 0 0 1 14-4l2 2m0-4v4h-4 M20 15a8 8 0 0 1-14 4l-2-2m0 4v-4h4" stroke="currentColor" fill="none" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol><symbol id="icon-sound" viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4z M16 9q3 3 0 6m3-9q6 6 0 12" stroke="currentColor" fill="none" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol><symbol id="icon-eye" viewBox="0 0 24 24"><path d="M2 12q10-14 20 0-10 14-20 0z M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z" stroke="currentColor" fill="none" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol><symbol id="icon-pip" viewBox="0 0 24 24"><path d="M3 4h18v16H3z M12 11h7v6h-7z" stroke="currentColor" fill="none" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol><symbol id="icon-key" viewBox="0 0 24 24"><path d="M3 4h18v16H3z M8 16l4-9 4 9m-6-3h4" stroke="currentColor" fill="none" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol><symbol id="icon-image" viewBox="0 0 24 24"><path d="M3 4h18v16H3z M4 18l6-6 4 3 3-5 4 5" stroke="currentColor" fill="none" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol><symbol id="icon-screen" viewBox="0 0 24 24"><path d="M2 4h20v13H2z M8 21h8m-4-4v4" stroke="currentColor" fill="none" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol><symbol id="icon-usb" viewBox="0 0 24 24"><path d="M12 21V3m-3 3 3-3 3 3 M12 14l6-4V7m-6 10-6-4v-3" stroke="currentColor" fill="none" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol><symbol id="icon-shield" viewBox="0 0 24 24"><path d="M12 2l8 3v6q0 7-8 11-8-4-8-11V5z M8 12l3 3 5-6" stroke="currentColor" fill="none" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol><symbol id="icon-tools" viewBox="0 0 24 24"><path d="M5 4l15 15-2 2L3 6z M4 19l5-5m5-5 5-5" stroke="currentColor" fill="none" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol><symbol id="icon-more" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16" stroke="currentColor" fill="none" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol><symbol id="icon-grid" viewBox="0 0 24 24"><path d="M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z" stroke="currentColor" fill="none" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol></defs></svg>
 <main><header><div class="mark" aria-hidden="true"></div><div><h1>近屏</h1><p>远程桌面控制端</p></div></header>
@@ -131,7 +131,11 @@ button.devCard{display:flex;align-items:stretch;width:100%;padding:0;margin:0 0 
 <div id="usbChoice" class="card pad" hidden><p id="usbHint" class="desc"></p></div><section id="pair"><h2>扫码配对</h2><div class="card pad"><button id="scan">扫码连接电脑</button><div id="scanner" hidden><div class="scanHead"><button id="scanBack" aria-label="关闭扫码">×</button><strong>扫码配对</strong><small>扫描电脑端 NearScreen 二维码</small></div><div class="scanAim"><i></i><span></span></div><div class="scanFoot"><button id="torch" hidden>手电筒</button><strong id="scanHint" role="status">将电脑端二维码放入框内</strong><button id="album">从相册导入</button><button id="scanManual">手动连接</button><input id="qrPhoto" type="file" accept="image/*" hidden></div><video id="camera" muted autoplay playsinline style="max-height:36vh"></video><button id="cancelScan" class="soft">取消扫码</button></div></div><h2>手动配对</h2><div class="card"><div class="pad"><h3>手机邀请</h3><p class="desc">生成邀请后，复制到电脑端授权。</p><div class="actions"><button id="start">生成邀请</button><button id="copy" class="soft" disabled>复制邀请</button></div><textarea hidden id="offer" readonly aria-label="手机邀请"></textarea></div>
 <div class="pad"><h3>电脑答复</h3><textarea id="answer" placeholder="把电脑端生成的答复粘贴到这里" aria-label="电脑答复"></textarea><button id="connect" class="soft">连接电脑</button></div></div>
 <h2>网络设置</h2><label class="card pad switchrow"><span>仅使用局域网<small>默认优先局域网，不可达时尝试 P2P</small></span><input id="local" type="checkbox"></label></section>
-<section id="remote" hidden><h2>远程桌面</h2><div class="card"><div id="stage"><video id="screen" autoplay muted playsinline></video><div id="previewTools" hidden><button id="previewExpand" type="button" aria-label="放大全屏" title="放大全屏"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></svg></button></div><div id="pointerSurface" hidden></div><section id="kbPanel" hidden aria-label="远程键盘"><div id="kbHead"></div><div id="kbBody"></div></section><aside id="rail" aria-label="全屏工具" hidden></aside><audio id="soundOut" autoplay muted></audio><div id="cursor" hidden><canvas hidden></canvas><span>➤</span></div><button id="virtualPad" hidden aria-label="虚拟鼠标触控区">触控板</button><div id="mousePad" hidden><button data-click="click">左键</button><button data-click="right">右键</button></div><div id="dismissDrawer" hidden></div><section id="drawer" aria-label="远控操作" hidden><header><b id="drawerTitle">操作</b><button id="drawerClose">关闭</button></header><div id="drawerBody"></div><p id="drawerNote" role="status"></p></section></div><div id="previewBar" aria-label="桌面工具"></div><section id="filePanel" hidden><b>文件传输</b><p>单个文件最大 8 MiB，电脑端选择发送文件或保存位置。</p><input id="pickUpload" type="file" hidden><button id="uploadFile">发送到电脑</button> <button id="downloadFile">从电脑接收</button></section><p id="fileStatus" role="status" hidden></p><div class="pad"><div class="streamOpts"><label>画质<select id="quality"><option>360p</option><option selected>720p</option><option>1080p</option><option value="2K">2K · 1440p</option><option value="4K">4K · 2160p</option><option value="native">原画 · 屏幕分辨率</option></select></label><label>目标帧率（fps）<input id="fps" type="number" inputmode="numeric" min="30" max="240" step="1" value="30" list="fpsPresets"><datalist id="fpsPresets"><option value="30"><option value="60"><option value="90"><option value="120"><option value="144"><option value="165"><option value="240"></datalist></label></div><p class="streamLine" id="applied" role="status"></p><p class="streamLine" id="received">正在读取画面数据…</p><button id="enterFull">全屏控制</button><small>全屏时使用系统返回键或返回手势退出</small></div><div class="pad"><label class="switchrow"><span>下次点击使用右键<small>通常点按画面即为左键单击</small></span><input id="right" type="checkbox"></label></div></div><h2>快捷操作</h2><div id="keys"><button id="openRemoteKeyboard">键盘</button><button data-key="up">向上滚动</button><button data-key="down">向下滚动</button><button data-key="enter">回车</button><button data-key="backspace">退格</button><button data-key="esc">Esc</button></div></section>
+<section id="remote" hidden><h2>远程桌面</h2><div class="card"><div id="stage"><video id="screen" autoplay muted playsinline></video><div id="previewTools" hidden><button id="previewExpand" type="button" aria-label="放大全屏" title="放大全屏"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></svg></button></div><div id="pointerSurface" hidden></div><section id="kbPanel" hidden aria-label="远程键盘"><div id="kbHead"></div><div id="kbBody"></div></section><aside id="rail" aria-label="全屏工具" hidden></aside><audio id="soundOut" autoplay muted></audio><div id="cursor" hidden><canvas hidden></canvas><span>➤</span></div><button id="virtualPad" hidden aria-label="虚拟鼠标触控区">触控板</button><div id="mousePad" hidden><button data-click="click">左键</button><button data-click="right">右键</button></div><div id="dismissDrawer" hidden></div><section id="drawer" aria-label="远控操作" hidden><header><b id="drawerTitle">操作</b><button id="drawerClose">关闭</button></header><div id="drawerBody"></div><p id="drawerNote" role="status"></p></section></div><div id="previewBar" aria-label="桌面工具"></div><section id="streamFiles" class="pad" hidden>
+<b>文件传输</b><p class="desc">单文件最多 8 GiB，每批最多 16 个。保持会话可续传，收到的文件需确认保存。</p>
+<input id="pickMany" type="file" multiple hidden><button id="sendMany">发送到电脑</button> <button id="getMany">从电脑接收</button>
+<label>传输限速<select id="fileRate"><option value="0">自动调节</option><option value="256">256 KiB/s</option><option value="1024">1 MiB/s</option><option value="4096">4 MiB/s</option></select></label>
+<p id="jobNotice" role="status"></p><div id="jobList"></div></section><section id="filePanel" hidden><b>文件传输</b><p>单个文件最大 8 MiB，电脑端选择发送文件或保存位置。</p><input id="pickUpload" type="file" hidden><button id="uploadFile">发送到电脑</button> <button id="downloadFile">从电脑接收</button></section><p id="fileStatus" role="status" hidden></p><div class="pad"><div class="streamOpts"><label>画质<select id="quality"><option>360p</option><option selected>720p</option><option>1080p</option><option value="2K">2K · 1440p</option><option value="4K">4K · 2160p</option><option value="native">原画 · 屏幕分辨率</option></select></label><label>目标帧率（fps）<input id="fps" type="number" inputmode="numeric" min="30" max="240" step="1" value="30" list="fpsPresets"><datalist id="fpsPresets"><option value="30"><option value="60"><option value="90"><option value="120"><option value="144"><option value="165"><option value="240"></datalist></label></div><p class="streamLine" id="applied" role="status"></p><p class="streamLine" id="received">正在读取画面数据…</p><p id="extensionState" class="streamLine"></p><div id="sessionExtras" hidden><label>本次剪贴板<select id="sessionClip"></select></label><small id="clipState" role="status"></small><button id="clipSend">发送手机剪贴板</button></div><button id="enterFull">全屏控制</button><small>全屏时使用系统返回键或返回手势退出</small></div><div class="pad"><label class="switchrow"><span>下次点击使用右键<small>通常点按画面即为左键单击</small></span><input id="right" type="checkbox"></label></div></div><h2>快捷操作</h2><div id="keys"><button id="openRemoteKeyboard">键盘</button><button data-key="up">向上滚动</button><button data-key="down">向下滚动</button><button data-key="enter">回车</button><button data-key="backspace">退格</button><button data-key="esc">Esc</button></div></section>
 <button id="stop" hidden>断开本次连接</button></div>
 <div id="library" hidden><section id="deviceDetail" hidden>
 <div class="devHead"><button id="devBack" aria-label="返回设备列表">‹</button><span id="devState"></span><h1 id="devTitle"></h1><button id="devMenu" aria-label="设备选项" aria-expanded="false">⋮</button></div>
@@ -140,7 +144,7 @@ button.devCard{display:flex;align-items:stretch;width:100%;padding:0;margin:0 0 
 <section id="saved" hidden><div id="devices"></div></section><div id="empty" class="card pad"><h3>还没有可信任电脑</h3><p class="desc">首次配对时，在电脑端勾选「信任这台手机」。下次打开近屏即可自动连接。</p><button id="gotoPair">去配对</button></div></div><section id="guest" hidden><h2>访客协助</h2><div class="card pad" id="guestCard"><h3>临时连接电脑</h3><p class="desc">扫描电脑首页的二维码，核对六位数字后，由电脑端允许本次协助。双方均不保存可信设备记录。</p><button id="guestScan">扫码协助</button><p id="guestStatus" class="desc" role="status"></p></div></section><section id="settings" hidden><h2>外观设置</h2><section class="card pad" id="stylePanel"><h3>UI 界面风格</h3><div class="styleChoices">
 <button type="button" id="chooseGlass" data-style="glass"><img src="preview-glass.webp" alt=""><b>Liquid Glass</b><small>极光与液态玻璃</small></button>
 <button type="button" id="chooseClassic" data-style="classic"><img src="preview-classic.webp" alt=""><b>Classic</b><small>经典界面</small></button></div>
-<div id="glassPrefs"><label>玻璃效果质量<select id="glassQuality"><option value="auto">自动</option><option value="ultra">极致</option><option value="balanced">均衡</option><option value="fast">流畅</option><option value="off">关闭</option></select></label></div></section><h2>开发者功能</h2><label class="card pad switchrow"><span>默认使用 USB 连接<small>接入数据线时优先通过 USB 控制电脑，需要开启 USB 调试。</small></span><input id="preferUsb" type="checkbox" role="switch"></label><h2>显示模式</h2><div class="card pad appearanceChoices" role="radiogroup" aria-label="显示模式"><label><input type="radio" id="appearance-system" name="appearance" value="system">跟随系统</label><label><input type="radio" id="appearance-light" name="appearance" value="light">浅色</label><label><input type="radio" id="appearance-dark" name="appearance" value="dark">深色</label></div><h2>主题配色</h2><div class="card pad swatches" role="radiogroup" aria-label="主题配色"><label><input type="radio" id="accent-ocean" name="accent" value="ocean"><i aria-hidden="true" style="--swatch:#acdafa"></i>海蓝</label><label><input type="radio" id="accent-indigo" name="accent" value="indigo"><i aria-hidden="true" style="--swatch:#4753a0"></i>靛青</label><label><input type="radio" id="accent-teal" name="accent" value="teal"><i aria-hidden="true" style="--swatch:#bce6bc"></i>青绿</label><label><input type="radio" id="accent-violet" name="accent" value="violet"><i aria-hidden="true" style="--swatch:#70419c"></i>紫罗兰</label><label><input type="radio" id="accent-rose" name="accent" value="rose"><i aria-hidden="true" style="--swatch:#f4bad0"></i>玫瑰</label></div></section></main>
+<div id="glassPrefs"><label>玻璃效果质量<select id="glassQuality"><option value="auto">自动</option><option value="ultra">极致</option><option value="balanced">均衡</option><option value="fast">流畅</option><option value="off">关闭</option></select></label></div></section><h2>远程会话</h2><label class="card pad switchrow"><span>自动重连<small>打开应用、返回前台或意外断线时，尝试连接上次使用的可信电脑。主动断开后不会重连。</small></span><input id="autoReconnect" type="checkbox" role="switch"></label><div class="card pad" id="sessionPrefs"><label>动态范围<select id="rangeMode"><option value="auto">自动 HDR</option><option value="on">开启 HDR</option><option value="sdr">SDR 模式</option></select></label><small>仅在全屏且双方支持时输出 HDR，其他情况优先映射至 SDR。</small><label>手机剪贴板默认权限<select id="clipboardMode"><option value="off">关闭</option><option value="send">仅发送</option><option value="receive">仅接收</option><option value="both">双向同步</option></select></label><small>仅限授权的加密会话。前台同步新复制的文本，请勿复制密码或验证码。访客默认关闭。</small><label>首选视频编码<select id="videoCodec"><option value="auto">自动</option><option value="h264">H.264</option><option value="hevc">HEVC</option><option value="av1">AV1</option></select></label><small>按两端硬件能力选择，无法使用时自动回退。</small></div><h2>开发者功能</h2><label class="card pad switchrow"><span>默认使用 USB 连接<small>接入数据线时优先通过 USB 控制电脑，需要开启 USB 调试。</small></span><input id="preferUsb" type="checkbox" role="switch"></label><h2>显示模式</h2><div class="card pad appearanceChoices" role="radiogroup" aria-label="显示模式"><label><input type="radio" id="appearance-system" name="appearance" value="system">跟随系统</label><label><input type="radio" id="appearance-light" name="appearance" value="light">浅色</label><label><input type="radio" id="appearance-dark" name="appearance" value="dark">深色</label></div><h2>主题配色</h2><div class="card pad swatches" role="radiogroup" aria-label="主题配色"><label><input type="radio" id="accent-ocean" name="accent" value="ocean"><i aria-hidden="true" style="--swatch:#acdafa"></i>海蓝</label><label><input type="radio" id="accent-indigo" name="accent" value="indigo"><i aria-hidden="true" style="--swatch:#4753a0"></i>靛青</label><label><input type="radio" id="accent-teal" name="accent" value="teal"><i aria-hidden="true" style="--swatch:#bce6bc"></i>青绿</label><label><input type="radio" id="accent-violet" name="accent" value="violet"><i aria-hidden="true" style="--swatch:#70419c"></i>紫罗兰</label><label><input type="radio" id="accent-rose" name="accent" value="rose"><i aria-hidden="true" style="--swatch:#f4bad0"></i>玫瑰</label></div></section></main>
 <section id="moreTools" hidden aria-label="更多工具"><header><button id="toolsBack" aria-label="返回">‹</button><strong>更多工具</strong><button id="toolOrder">调整顺序</button></header><div class="card" id="toolsList"></div></section>
 <nav aria-label="主导航"><button id="homeTab" aria-current="page"><i aria-hidden="true"><b class="monitor"></b></i>连接</button><button id="libraryTab"><i aria-hidden="true"><b class="tiles"></b></i>设备</button><button id="guestTab"><i aria-hidden="true">◇</i>访客协助</button><button id="settingsTab"><i aria-hidden="true">⚙</i>设置</button></nav>
 <script src="paho.js"></script>
@@ -181,7 +185,8 @@ let shellTools=false;
 const rail=el('rail');
 function layoutRail(){
   const video=el('screen'),stage=el('stage');
-  const width=video.videoWidth && Math.floor(Math.max(0,stage.clientWidth-stage.clientHeight*video.videoWidth/video.videoHeight)/2);
+  const vw=pc?.nativeHdr?.w||video.videoWidth,vh=pc?.nativeHdr?.h||video.videoHeight;
+  const width=vw && Math.floor(Math.max(0,stage.clientWidth-stage.clientHeight*vw/vh)/2);
   rail.hidden=!document.body.classList.contains('immersive') || width<44;
   el('stage').style.setProperty('--rail-width',(rail.hidden?0:width)+'px');
 }
@@ -236,6 +241,7 @@ function fullControl(enable){
   else if(el('stage').parentNode!==stageHome)stageHome.prepend(el('stage'));
   document.body.classList.toggle('immersive',enable);
   stopContacts();closeDrawer();renderRail();layoutRail();syncOverlay();
+  window.refreshHdr?.();
   if(window.Near && Near.fullScreen)Near.fullScreen(enable);
   else if(enable && !document.fullscreenElement)el('stage').requestFullscreen?.().catch(()=>{});
   else if(!enable && document.fullscreenElement)document.exitFullscreen().catch(()=>{});
@@ -260,13 +266,14 @@ function requestSettings(initial=false){
   }
   if(initial!==true){localStorage.setItem('quality',quality);localStorage.setItem('fps',fps);localStorage.customStream='1';}
   clearTimeout(settingsTimer);
-  send({type:'streamSettings',quality,fps,inherit:initial===true && !localStorage.customStream});
+  send({type:'streamSettings',quality,fps,inherit:initial===true && !localStorage.customStream && !pc?.resume});
   el('applied').textContent='正在应用视频设置…';
   settingsTimer=setTimeout(()=>{el('applied').textContent='电脑未确认设置，请使用 1.4 或更高版本电脑端';},3500);
 }
 el('quality').onchange=el('fps').onchange=requestSettings;
 function receiveControl(raw,peer){
   const m=JSON.parse(raw);
+  if(m.type==='ns')return featureMessage(m,peer);
   if(m.type==='toolError'){toolStatus(m.message);return;}
   if(m.type==='railCapabilities'){if(m.renderFeedback)watchPresentedFrames(peer);keyboardReady=m.remoteKeyboard===true;previewCap=m.previewTools===true;renderTools();shellTools=m.shell===true;advanced=m.pointer===true;dragCap=m.drag===true;tabletCap=m.tablet===true;audioCap=m.audio===true;renderRail();updateOptions();deviceToolsReady(peer);return;}
   if(m.type==='cursorShape'){applyCursor(m);return;}
@@ -295,6 +302,7 @@ function watchPresentedFrames(peer){
 }
 let peerDisplaySample=null;
 function updateReceived(stats){
+  if(pc?.nativeHdr)return;
   stats.forEach(s=>{
     if(s.type!=='inbound-rtp' || s.kind!=='video' || !s.frameWidth)return;
     const video=el('screen'), quality=video.getVideoPlaybackQuality?.();
@@ -306,8 +314,13 @@ function updateReceived(stats){
     let fps=s.framesPerSecond;
     if(!Number.isFinite(fps) && previousSample && s.timestamp>previousSample.timestamp)
       fps=(s.framesDecoded-previousSample.framesDecoded)*1000/(s.timestamp-previousSample.timestamp);
+    if(pc){
+      let rtt=0;
+      stats.forEach(p=>{if(p.type==='candidate-pair'&&p.nominated)rtt=p.currentRoundTripTime||0;});
+      pc.congested=rtt>.08||!!previousSample&&s.packetsLost-previousSample.packetsLost>2;
+    }
     previousSample=s;
-    el('received').textContent='实际接收 · '+s.frameWidth+' × '+s.frameHeight+(Number.isFinite(fps)?' / '+Math.max(0,Math.round(fps))+' fps':'')+(presented!==null?' · 播放 '+Math.round(presented)+' fps':'');
+    el('received').textContent='实际接收 · '+s.frameWidth+' × '+s.frameHeight+(Number.isFinite(fps)?' / '+Math.max(0,Math.round(fps))+' fps':'')+(presented!==null?' · 播放 '+Math.round(presented)+' fps':'')+videoSample(s,stats);
   });
 }
 function tab(name){
@@ -338,7 +351,7 @@ function reset(s){
   clearTimeout(deadline); clearInterval(routePoll);
   currentDevice=null;
   el('sessionTitle').textContent='连接电脑'; el('offer').hidden=true; el('copy').disabled=true;
-  const old=pc; pc=null; channel=null;
+  const old=pc;endFeatures(old); pc=null; channel=null;
   el('quality').closest('.streamOpts').hidden=false;
   refreshUsbChoice();
   if(old?.usb){
@@ -368,31 +381,36 @@ async function showRoute(peer){
   const route=bothHost?(localAddress?'局域网直连':'主机地址直连'):([a.candidateType,b.candidateType].includes('relay')?'TURN 中继':'P2P 穿透');
   status('已连接 · '+route+(a.protocol?' · '+a.protocol.toUpperCase():'')+' ('+a.candidateType+' / '+b.candidateType+')');
 }
-async function start(device=null,phase=device?'lan':'manual',deviceTool=null){
-  if(preferUsb && usbAttached){tab('home');offerUsb();return;}
+async function start(device=null,phase=device?'lan':'manual',deviceTool=null,retrying=false,automatic=retrying){
+  if(automatic && !reconnectSwitch.checked)return;
+  if(!retrying){cancelRecovery();localStorage.removeItem('resumePaused');connectionState='connecting';}
+  // Manual invitations already start on this page. Re-selecting it resets scroll.
+  if(device || el('home').hidden)tab('home');
+  if(preferUsb && usbAttached){offerUsb();return;}
   suspendAutoReconnect=false;
   const localTrial=phase==='lan';
   const mayFallback=localTrial && device.cloud && !el('local').checked;
-  tab('home');reset(localTrial?'正在探测局域网…':device?'正在尝试 P2P 直连…':'正在收集直连地址…');
+  reset(localTrial?'正在探测局域网…':device?'正在尝试 P2P 直连…':'正在收集直连地址…');
   el('start').disabled=true;
   let peer,opened=false;
   function failed(message){
     if(pc!==peer)return;
-    if(mayFallback && !opened){start(device,'p2p-local',deviceTool);return;}
-    reset(message);
+    if(mayFallback && !opened){start(device,'p2p-local',deviceTool,retrying,automatic);return;}
+    lostPeer(peer,message);
   }
   try{
     const stun=!localTrial && !el('local').checked && (!device?.qr || !!device.stun);
     const primary=device?.stun || 'stun:stun.l.google.com:19302';
     const urls=primary==='stun:stun.l.google.com:19302'?[primary,'stun:stun.miwifi.com:3478']:[primary];
     peer=new RTCPeerConnection({iceServers:stun?[{urls}]:[],bundlePolicy:device?'max-bundle':'balanced'});
-    peer.pendingDeviceTool=deviceTool;pc=peer;refreshUsbChoice(); el('stop').hidden=false;
+    peer.autoConnecting=automatic;
+    peer.savedId=device?.key?device.id:null;peer.pendingDeviceTool=deviceTool;pc=peer;refreshUsbChoice(); el('stop').hidden=false;
     if(device?.guest)guestPeers.add(peer);
     currentDevice=device && device.id;
     channel=peer.createDataChannel('control');
     channel.onmessage=e=>{if(pc===peer)Promise.resolve().then(()=>receiveControl(e.data,peer)).catch(()=>status('保存可信任电脑失败，请检查应用存储空间'));};
     peer.addTransceiver('video',{direction:'recvonly'});
-    peer.addTransceiver('audio',{direction:'recvonly'});
+    peer.voice=peer.addTransceiver('audio',{direction:window.Near?.expectMic?'sendrecv':'recvonly'});
     peer.ontrack=e=>{
       if(pc!==peer)return;
       if(e.track.kind==='video'){
@@ -405,9 +423,14 @@ async function start(device=null,phase=device?'lan':'manual',deviceTool=null){
     };
     peer.onconnectionstatechange=()=>{
       clearTimeout(peer.disconnectTimer);
-      if(peer.connectionState==='disconnected' && opened){
+      if(pc===peer&&opened&&peer.connectionState==='connected'){banner.hidden=true;connectionState='connected';}
+      if(pc===peer&&opened&&peer.savedId&&peer.connectionState==='disconnected'){
+        connectionState='offline';recoveryText('网络中断 · 正在恢复原会话');
+      }
+      if(pc===peer && peer.connectionState==='disconnected' && opened){
+        window.stopMic?.();
         peer.disconnectTimer=setTimeout(()=>{
-          if(pc===peer && peer.connectionState==='disconnected'){reset('电脑连接已中断');tab('home');}
+          if(pc===peer && peer.connectionState==='disconnected'){lostPeer(peer,'电脑连接已中断');}
         },5000);
       }
       if(pc===peer && ['failed','closed'].includes(peer.connectionState))failed(currentDevice?'直连已结束，可从可信任电脑列表重试':'直连已结束或失败，请重新配对。跨网时可换一个允许 UDP 的网络重试。');
@@ -418,10 +441,10 @@ async function start(device=null,phase=device?'lan':'manual',deviceTool=null){
       tab('home'); el('sessionTitle').textContent=device?.guest?'访客协助中':'正在控制桌面';
       channel.send(JSON.stringify({type:'hello',name:window.Near?Near.model():'浏览器'}));
       shellTools=false;renderRail();send({type:'railCapabilities'});
-      requestSettings(true);if(device && !device.qr)send({type:'deviceCard'});deviceConnected(peer);status('已连接'); showRoute(peer).catch(()=>{});
+      requestSettings(true);initFeatures(peer);if(device && !device.qr)send({type:'deviceCard'});deviceConnected(peer);peerOpened(peer);status('已连接'); showRoute(peer).catch(()=>{});
       routePoll=setInterval(()=>showRoute(peer).catch(()=>{}),4000);
     };
-    channel.onclose=()=>{if(pc===peer)reset('电脑已结束控制');};
+    channel.onclose=()=>{if(pc===peer)lostPeer(peer,'控制通道已断开');};
     await peer.setLocalDescription(await peer.createOffer());
     await new Promise(resolve=>{
       let mappedTimer;
@@ -443,12 +466,14 @@ async function start(device=null,phase=device?'lan':'manual',deviceTool=null){
     });
     if(pc!==peer)return;
     if(!peer.localDescription.sdp.includes('a=candidate:')){failed('没有可用的网络地址');return;}
-    const offer={type:'offer',sdp:peer.localDescription.sdp,stun};
+    const offer={type:'offer',sdp:peer.localDescription.sdp,stun,ns:{...featureOffer(),resume:retrying}};
     if(device){
       status('正在重连 '+device.name+'…');
       const answer=device.qr?await qrAnswer(device,offer,peer):await trustedAnswer(device,offer,peer,phase);
-      if(pc===peer && localTrial && !answer && mayFallback){start(device,'p2p',deviceTool);return;}
       if(pc!==peer)return;
+      if(localTrial && !answer && mayFallback){start(device,'p2p',deviceTool,retrying,automatic);return;}
+      if(pc!==peer)return;
+      if(answer?.error&&/未授权|授权已|撤销|暂停|停止共享/.test(answer.error)){cancelRecovery();peer.ended=true;}
       if(!answer || answer.error)throw Error(answer && answer.error || '局域网未发现已授权电脑，请检查电脑端和防火墙');
       const timeoutMessage=()=>{
         const hasMapping=sdp=>/^a=candidate:.* typ (srflx|relay)\b/m.test(sdp || '');
@@ -460,13 +485,38 @@ async function start(device=null,phase=device?'lan':'manual',deviceTool=null){
       await connectAnswer(peer,answer,localTrial?8000:35000,timeoutMessage);
     }else{
       el('offer').value=JSON.stringify(offer); el('offer').hidden=false; el('copy').disabled=false;
-      status('邀请已生成，请复制给电脑');
+      if(document.documentElement.dataset.ui==='glass')el('offer').setSelectionRange(0,0);
+      status('邀请已生成，请复制');
     }
-  }catch(e){if(pc===peer || (!peer && !pc))reset((device?'重连失败：':'生成失败：')+e.message);}
+  }catch(e){
+    const message=(device?'重连失败：':'生成失败：')+e.message;
+    if(peer&&pc===peer)lostPeer(peer,message);
+    else if(!peer&&!pc){reset(message);if(recovery)scheduleRecovery('连接失败');}
+  }
 }
 el('start').onclick=()=>start();
 el('copy').onclick=async()=>{
   const box=el('offer');if(!box.value)return;
+  if(document.documentElement.dataset.ui==='glass'){
+    const text=box.value;
+    // Supply the payload directly, without focusing or selecting the visible SDP.
+    const copy=e=>{
+      e.clipboardData.setData('text/plain',text);
+      e.preventDefault();
+    };
+    try{
+      try{await navigator.clipboard.writeText(text);}
+      catch{
+        document.addEventListener('copy',copy,{once:true});
+        try{if(!document.execCommand('copy'))throw Error();}
+        finally{document.removeEventListener('copy',copy);}
+      }
+      if(box.value!==text)return;
+      box.setSelectionRange(0,0);
+      status('已复制邀请');
+    }catch{if(box.value===text)status('请长按邀请文本手动复制');}
+    return;
+  }
   box.focus();box.select();
   try{if(!document.execCommand('copy'))throw Error();status('已复制邀请');}
   catch{status('已选中邀请，请长按复制');}
@@ -484,19 +534,17 @@ async function connectAnswer(peer,a,timeout=35000,onTimeout=reset){
     el('connect').disabled=true;status('正在测试直连路径…');
     deadline=setTimeout(()=>{if(pc===peer && channel.readyState!=='open')onTimeout(currentDevice?'已验证设备，但直连超时。请检查网络并从设备列表重试。':'直连超时。请检查防火墙和网络，重新配对。');},timeout);
 }
-function send(event){if(viewOnly && inputActions.has(event.type))return;if(channel && channel.readyState==='open')channel.send(JSON.stringify(event));}
+function send(event){if(inputActions.has(event.type))lastInput=performance.now();if(viewOnly && inputActions.has(event.type))return;if(channel && channel.readyState==='open')channel.send(JSON.stringify(event));}
 el('screen').onclick=e=>{
   if(!inFull() || tabletMode || pointerMode || !el('drawer').hidden)return;
   const rect=e.currentTarget.getBoundingClientRect();
-  const v=e.currentTarget;
-  if(!v.videoWidth || !v.videoHeight)return;
-  const scale=Math.min(rect.width/v.videoWidth,rect.height/v.videoHeight);
-  const w=v.videoWidth*scale,h=v.videoHeight*scale;
+  const dims=videoBounds();if(!dims)return;
+  const {w,h}=dims;
   const x=(e.clientX-rect.left-(rect.width-w)/2)/w,y=(e.clientY-rect.top-(rect.height-h)/2)/h;
   if(x<0 || y<0 || x>1 || y>1)return;
   send({type:el('right').checked?'right':'click',x,y});
   el('right').checked=false;
 };
 el('keys').onclick=e=>{if(e.target.dataset.key)send({type:e.target.dataset.key});};
-el('stop').onclick=()=>reset('已断开');
-</script><script src="trust.js"></script><script src="jsQR.js"></script><script src="qr.js"></script><script src="operations.js"></script><script src="preview.js"></script><script src="keyboard.js"></script><script src="glass.js"></script></html>
+el('stop').onclick=()=>disconnectUser();
+</script><script src="trust.js"></script><script src="jsQR.js"></script><script src="qr.js"></script><script src="operations.js"></script><script src="preview.js"></script><script src="keyboard.js"></script><aside id="recovery" class="card pad" hidden role="status"><span id="recoveryText"></span><button id="retryNow">立即重试</button><button id="cancelReconnect">取消</button></aside><script src="recovery.js"></script><script src="features.js"></script><script src="sharing.js"></script><script src="transfers.js"></script><script src="advanced.js"></script><script src="glass.js"></script></html>

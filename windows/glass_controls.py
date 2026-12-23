@@ -48,14 +48,14 @@ class Control(c.CTkFrame):
         super().__init__(parent,width=width,height=height,fg_color="transparent",corner_radius=0)
         cv=self._canvas
         cv.configure(takefocus=int(state!="disabled"),cursor="hand2" if state!="disabled" else "arrow")
-        cv.bind("<Configure>",lambda _:self.paint())
-        cv.bind("<Map>",lambda _:self.paint())
+        cv.bind("<Configure>",self.paint)
+        cv.bind("<Map>",self.paint)
         cv.bind("<Motion>",self.motion)
         cv.bind("<Leave>",self.leave)
         cv.bind("<ButtonPress-1>",self.press)
         cv.bind("<ButtonRelease-1>",self.release)
-        cv.bind("<FocusIn>",lambda _:self.paint())
-        cv.bind("<FocusOut>",lambda _:self.paint())
+        cv.bind("<FocusIn>",self.paint)
+        cv.bind("<FocusOut>",self.paint)
         for seq in ("<Return>","<space>"):
             cv.bind(seq,self.activate)
         self.paint()
@@ -145,8 +145,9 @@ class Control(c.CTkFrame):
     def invoke(self,index=0):
         if self.state!="disabled" and self.command:return self.command()
 
-    def paint(self):
+    def paint(self,event=None):
         cv=self._canvas
+        if not cv.winfo_exists():return
         w,h=cv.winfo_width(),cv.winfo_height()
         if min(w,h)<10:return
         cv.delete("ink")

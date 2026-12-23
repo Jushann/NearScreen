@@ -98,15 +98,21 @@ function openPage(name){
       row(controls,tabletCap?'将多个手指的触点同步到电脑，适用于支持触摸的应用。':'请更新电脑端以使用多点触控。');
       switchRow(controls,'虚拟鼠标',()=>{virtualMouse=!virtualMouse;syncOverlay();updateOptions();},virtualMouse,!advanced || viewOnly);
     }
+    const extra=group(body,'controlGroup settingsLinks');
+    for(const [name,feature,icon] of [['远程麦克风','mic','tools'],['隐私屏幕','privacy','shield']]){
+      const b=button(extra,name,()=>openPage(name),undefined,!pc?.features?.includes(feature));addIcon(b,icon);
+    }
     const links=group(body,'controlGroup settingsLinks');
     groups.forEach((g,i)=>{
       const parent=i===groups.length-1?group(body,'controlGroup settingsLinks'):links;
       const entry=button(parent,g,()=>openPage(g));addIcon(entry,['image','screen','usb','shield','tools','more','grid'][i]);
     });
+  }else if(name==='远程麦克风'){micPage(body);
+  }else if(name==='隐私屏幕'){privacyPage(body);
   }else if(name==='退出远控'){
     button(body,'退出到连接',()=>{fullControl(false);tab('home');});
     row(body,'保留连接，继续预览电脑画面。');
-    button(body,'退出到设备',()=>{suspendAutoReconnect=true;reset('已结束远程控制');tab('library');});
+    button(body,'退出到设备',()=>{disconnectUser('已结束远程控制');tab('library');});
     row(body,'断开本次会话并返回设备列表。');
 
   }else if(name==='画质'){
@@ -119,8 +125,17 @@ function openPage(name){
       select.onchange=()=>{el(id).value=select.value;requestSettings();};
     }
     row(body,el('applied').textContent).id='drawerApplied';
+    codecPicker(body);rangePicker(body);
   }else if(name==='屏幕'){
-    row(body,'接收画面 '+el('screen').videoWidth+' × '+el('screen').videoHeight);
+    if(pc?.features?.includes('display')){
+      for(const [i,d] of pc.displays.entries()){
+        const title='显示器 '+(i+1)+(d.primary?' · 主屏':'')+(d.virtual?' · 虚拟':'');
+        button(body,title+' · '+d.width+'×'+d.height+' · '+d.hz+' Hz'+(d.scale?' · '+d.scale+'%':''),
+          ()=>nsSend('display',{id:d.id}),d.id===pc.displayId);
+        row(body,d.name+'  ('+d.left+', '+d.top+')');
+      }
+    }
+    row(body,'接收画面 '+(pc?.nativeHdr?.w||el('screen').videoWidth)+' × '+(pc?.nativeHdr?.h||el('screen').videoHeight));
     button(body,'旋转手机画面',()=>Near.flipScreen(),undefined,!window.Near);
     button(body,'返回竖屏控制页',()=>fullControl(false));
   }else if(name==='外设'){
@@ -128,6 +143,12 @@ function openPage(name){
   }else if(name==='安全'){
     row(body,'控制权限由电脑端管理。开启仅观看会暂停本手机的键鼠输入。');button(body,'仅观看',toggleView,viewOnly);
   }else if(name==='工具'){
+    if(pc?.features?.includes('file'))button(body,'文件传输',()=>{
+      closeDrawer();fullControl(false);el('streamFiles').hidden=true;runPreviewTool('file');
+    });
+    if(pc?.features?.includes('clipboard'))button(body,'剪贴板权限',()=>{
+      closeDrawer();fullControl(false);el('sessionExtras').scrollIntoView({block:'center'});
+    });
     row(body,el('received').textContent).id='drawerStats';
     button(body,'刷新连接统计',async()=>{const peer=pc;if(peer)await showRoute(peer);if(pageName===name)updateOptions();});
   }else if(name==='更多'){
@@ -143,8 +164,9 @@ function openPage(name){
 new MutationObserver(()=>{if(el('drawerApplied'))el('drawerApplied').textContent=el('applied').textContent;}).observe(el('applied'),{childList:true,characterData:true,subtree:true});
 function videoBounds(){
   const v=el('screen'),r=v.getBoundingClientRect();
-  if(!v.videoWidth || !r.height)return null;
-  const s=Math.min(r.width/v.videoWidth,r.height/v.videoHeight),w=s*v.videoWidth,h=s*v.videoHeight;
+  const vw=pc?.nativeHdr?.w||v.videoWidth,vh=pc?.nativeHdr?.h||v.videoHeight;
+  if(!vw || !r.height)return null;
+  const s=Math.min(r.width/vw,r.height/vh),w=s*vw,h=s*vh;
   return {x:(r.width-w)/2,y:(r.height-h)/2,w,h};
 }
 let watchingCursor=false,cursorGeneration=0,cursorMeta=null;

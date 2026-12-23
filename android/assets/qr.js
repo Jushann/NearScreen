@@ -9,7 +9,8 @@ function stopScan(){
   el('scanner').classList.remove('verified');el('torch').hidden=true;el('torch').onclick=null;
   cancelAnimationFrame(scanFrame);
   if(cameraStream)cameraStream.getTracks().forEach(t=>t.stop());
-  cameraStream=null;el('camera').srcObject=null;el('scanner').hidden=true;
+  cameraStream=null;el('camera').classList.remove('hasFrame');
+  el('camera').srcObject=null;el('scanner').hidden=true;
 }
 function scanStatus(message){
   if(scanAsGuest && !el('guest').hidden)el('guestStatus').textContent=message;
@@ -41,10 +42,11 @@ async function beginScan(){
       catch{el('scanHint').textContent='手电筒暂不可用';}
     };
     const canvas=document.createElement('canvas'),ctx=canvas.getContext('2d',{willReadFrequently:true});
-    let last=0,lastFallback=-600;
+    let last=0,lastFallback=-600,visible=false;
     function frame(t){
       if(generation!==scanGeneration)return;
       if(t-last>125 && video.readyState>=2 && video.videoWidth){
+        if(!visible){video.classList.add('hasFrame');visible=true;}
         last=t;let x=0,y=0,w=video.videoWidth,h=video.videoHeight;
         if(glassScan()){
           const v=video.getBoundingClientRect(),a=el('scanner').querySelector('.scanAim').getBoundingClientRect();

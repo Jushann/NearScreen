@@ -98,6 +98,8 @@ async def main(r):
                 ui.show("首页");await asyncio.sleep(.65)
                 ui.stop_btn.invoke();await asyncio.sleep(.5)
                 await page.reload()
+                assert not await page.evaluate("!!pc"),"explicit stop must suspend automatic reconnect"
+                await page.evaluate("async()=>start((await renderDevices())[0])")
                 await page.wait_for_selector('#remote',state='visible',timeout=22000)
                 ident=h.active_id;assert ident in h.trust.devices
                 old=requests[-1];h.revoke(ident);await asyncio.sleep(.5)

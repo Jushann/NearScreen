@@ -7,6 +7,7 @@ import customtkinter as c
 from PIL import Image,ImageDraw
 import qrcode
 import pystray
+import displays
 import glass_dashboard as glass
 import glass_controls as controls
 
@@ -41,7 +42,7 @@ class Dashboard:
         self.cache={};self.tiles=[];self.nav_canvas=None;self.hero=None
         self.glass=h.cfg["desktop_style"]=="glass"
         c.set_appearance_mode(h.cfg["theme"])
-        r=self.root;r.title("NearScreen 1.4  ·  Windows 共享端");r.geometry("1040x720" if self.glass else "960x680");r.minsize(800,560)
+        r=self.root;r.title("NearScreen 1.6  ·  Windows 共享端");r.geometry("1040x720" if self.glass else "960x680");r.minsize(800,560)
         from PIL import ImageTk
         self.win_icon=ImageTk.PhotoImage(icon());r.iconphoto(True,self.win_icon)
         r.grid_columnconfigure(1,weight=1);r.grid_rowconfigure(0,weight=1)
@@ -72,7 +73,7 @@ class Dashboard:
             sidebar=c.CTkFrame(r,width=148,fg_color=NAV,corner_radius=0);sidebar.grid(row=0,column=0,sticky="nsew")
             sidebar.grid_propagate(False);sidebar.grid_columnconfigure(0,weight=1)
             c.CTkLabel(sidebar,text="NearScreen",font=("Segoe UI",21,"bold")).grid(row=0,column=0,pady=(26,0))
-            c.CTkLabel(sidebar,text="1.4  /  Windows 共享端",text_color=MUTED,font=("Microsoft YaHei UI",11)).grid(row=1,column=0,pady=(0,23))
+            c.CTkLabel(sidebar,text="1.6  /  Windows 共享端",text_color=MUTED,font=("Microsoft YaHei UI",11)).grid(row=1,column=0,pady=(0,23))
             for n,(name,glyph) in enumerate(PAGES.items(),2):
                 b=c.CTkButton(sidebar,text=glyph+"    "+name,anchor="w",width=108,height=39,text_color=TEXT,fg_color="transparent",hover_color=ACTIVE,command=lambda k=name:self.show(k))
                 b.grid(row=n,column=0,padx=10,pady=3,sticky="ew");self.nav[name]=b
@@ -191,7 +192,8 @@ class Dashboard:
             caption=self.label(field,title,11,glass.MUTED);caption.configure(height=17);caption.pack(anchor="w")
             value=self.label(field,"—",13);value.configure(height=22);value.pack(anchor="w",fill="x")
             self.session_fields.append(value)
-        self.label(page,"连接性能",16).grid(row=3,column=0,sticky="w",padx=17,pady=(5,0))
+        self.performance_title=self.label(page,"连接性能",15)
+        self.performance_title.grid(row=3,column=0,sticky="w",padx=17,pady=(5,0))
         group=c.CTkFrame(page,fg_color=self.bg)
         group.grid(row=4,column=0,sticky="ew",padx=10,pady=(0,8))
         self.metric_values=[]
@@ -253,6 +255,7 @@ class Dashboard:
                 if label=="断开" and not live:b.configure(state="disabled")
                 b.pack(side="left",padx=2)
     def dialog(self,title,text,action=None,initial=None,positive="确定"):
+        self.h.privacy.restore("本地确认窗口")
         w=self.window(self.root,fg_color=self.bg);w.title(title);w.transient(self.root);w.grab_set()
         self.label(w,text,14).pack(anchor="w",padx=20,pady=14)
         entry=None
@@ -273,12 +276,15 @@ class Dashboard:
         d=self.h.trust.devices[i];bits=["观看屏幕"]
         if d.get("mouse",True):bits.append("鼠标")
         if d.get("keyboard",True):bits.append("键盘")
+        if d.get("files",True) and d.get("keyboard",True):bits.append("文件")
+        if d.get("clipboard",True):bits.append("剪贴板")
+        if d.get("privacy",False):bits.append("隐私屏幕")
         self.dialog("已授权权限","、".join(bits)+"\n同时受全局安全设置限制。")
     def edit_device(self,i):
         w=self.window(self.root,fg_color=self.bg);w.title("修改设备授权");w.transient(self.root);w.grab_set()
         d=self.h.trust.devices[i];vs={}
-        for k,t in [("auto","可信自动重连"),("cloud","允许跨网重连"),("mouse","鼠标"),("keyboard","键盘")]:
-            v=tk.BooleanVar(master=w,value=d.get(k,True));vs[k]=v;self.switch(w,text=t,variable=v).pack(anchor="w",padx=20,pady=7)
+        for k,t in [("auto","可信自动重连"),("cloud","允许跨网重连"),("mouse","鼠标"),("keyboard","键盘"),("files","文件传输"),("clipboard","文本剪贴板"),("privacy","允许请求隐私屏幕")]:
+            v=tk.BooleanVar(master=w,value=d.get(k,k!="privacy"));vs[k]=v;self.switch(w,text=t,variable=v).pack(anchor="w",padx=20,pady=7)
         def save():
             if i in self.h.trust.devices:self.h.change_device(i,{k:v.get() for k,v in vs.items()})
             w.destroy()
@@ -287,6 +293,22 @@ class Dashboard:
         self.dialog("撤销信任","撤销该设备的重连凭据并断开其会话？",lambda _:self.h.revoke(i) if i in self.h.trust.devices else None,positive="撤销")
     def quality(self):
         h=self.h;f=self.frames["画质"];box=self.card(f,"默认画质")
+        codecs={"自动":"auto","H.264":"h264","HEVC":"hevc","AV1":"av1"}
+        codec_row=self.row(box)
+        self.label(codec_row,"首选视频编码").pack(side="left")
+        self.encoder_picker=self.option_menu(codec_row,values=list(codecs),command=lambda label:h.setting("codec",codecs[label]))
+        self.encoder_picker.set(next((k for k,v in codecs.items() if v==h.cfg["codec"]),"自动"))
+        self.encoder_picker.pack(side="right")
+        color_row=self.row(box)
+        self.label(color_row,"动态范围").pack(side="left")
+        modes={"自动 HDR":"auto","开启 HDR":"on","SDR 模式":"sdr"}
+        color=self.option_menu(color_row,values=list(modes),command=lambda label:h.setting("hdr",modes[label]))
+        color.set(next(k for k,v in modes.items() if v==h.cfg["hdr"]))
+        color.pack(side="right")
+        self.color_label=self.label(box,"",12,MUTED)
+        self.color_label.pack(anchor="w",padx=15)
+        self.decoder_label=self.label(box,"",12,MUTED)
+        self.decoder_label.pack(anchor="w",padx=15)
         self.quality_var=tk.StringVar(value=h.cfg["quality"])
         choices=["360p","720p","1080p","2K","4K","原画"]
         if self.quality_var.get()=="native":self.quality_var.set("原画")
@@ -295,12 +317,47 @@ class Dashboard:
             row=self.row(box);self.label(row,t).pack(side="left")
             b=self.option_menu(row,values=["30","60","90","120","240"],command=lambda x,key=k:h.setting(key,int(x)));b.set(str(h.cfg[k]));b.pack(side="right")
         self.label(box,"跨网 P2P 超过 60 FPS 时自动调整分辨率以保持流畅。原画保留屏幕分辨率。",12,MUTED).pack(anchor="w",padx=14,pady=6)
-        self.monitor_picker(self.card(f,"共享显示器"))
+        monitors=self.card(f,"共享显示器")
+        self.monitor_picker(monitors)
+        self.virtual_button=self.btn(monitors,"配置已启用的虚拟屏",self.virtual_modes,FIELD)
+        self.virtual_visibility()
         self.label(f,"手机可调整当前会话，最高帧率由电脑限制。",13,MUTED).pack(anchor="w",padx=17,pady=8)
+    def virtual_visibility(self):
+        if any(d["virtual"] for d in self.h.displays):
+            self.virtual_button.pack(anchor="w",padx=14,pady=6)
+        else:self.virtual_button.pack_forget()
+
+    def virtual_modes(self):
+        h=self.h
+        if h.pc or h.usb_task:
+            self.dialog("虚拟屏","为了保护本机设置，请先停止会话。")
+            return
+        ident=h.current_display().get("id")
+        choices=displays.virtual_modes(ident)
+        if not choices:
+            self.dialog("虚拟屏","请先选择独立的虚拟屏。仅可调整驱动报告为虚拟输出的模式。")
+            return
+        w=self.window(self.root,fg_color=self.bg)
+        w.title("当前虚拟屏");w.transient(self.root);w.grab_set()
+        self.label(w,"临时更改虚拟屏分辨率与刷新率",15).pack(padx=24,pady=14)
+        picker=self.option_menu(w,values=list(choices),command=lambda _:None)
+        picker.set(next(iter(choices)));picker.pack(padx=20,pady=8)
+        def save():
+            label=picker.get()
+            w.destroy()
+            def confirm(_):
+                if h.pc or h.usb_task:return
+                try:success=displays.apply_virtual_mode(ident,label)
+                except Exception:success=False
+                if not success:self.dialog("未更改","此模式不可用或虚拟屏已断开。")
+                h.loop.create_task(h.refresh_desktop())
+            self.dialog("更改虚拟屏","确认将选中的虚拟屏调整为 "+label+"？",confirm,positive="应用")
+        self.btn(w,"下一步",save).pack(padx=20,pady=12)
+
     def monitor_picker(self,box):
         labels=self.h.monitor_labels()
-        b=self.option_menu(box,values=labels,command=lambda x:self.h.setting("monitor",labels.index(x)))
-        b.set(labels[min(self.h.cfg["monitor"],len(labels)-1)]);b.pack(anchor="w",padx=14,pady=9)
+        b=self.option_menu(box,values=labels,command=lambda x:self.h.setting("monitor",self.h.monitor_labels().index(x)))
+        b.set(labels[self.h.default_index()]);b.pack(anchor="w",padx=14,pady=9)
         if not hasattr(self,"pickers"):self.pickers=[]
         self.pickers.append(b)
     def check(self,box,k,t):
@@ -313,6 +370,25 @@ class Dashboard:
         f=self.frames["安全"];box=self.card(f,"连接与远程输入")
         self.label(box,"首次连接必须在此电脑确认",13,GREEN).pack(anchor="w",padx=15)
         for k,t in [("automatic","允许可信设备自动重连"),("lan","允许局域网连接"),("wan","允许跨网 P2P / 可选中继"),("mouse","允许远程鼠标"),("keyboard","允许远程键盘"),("audio","允许共享系统播放声音")]:self.check(box,k,t)
+        box=self.card(f,"手机麦克风与本地隐私")
+        self.check(box,"mic","允许手机发送麦克风音频（默认关闭）")
+        self.voice_state=self.label(box,"",12,MUTED)
+        self.voice_state.pack(anchor="w",padx=15,pady=4)
+        self.check(box,"privacy","允许已单独授权的可信设备请求隐私屏幕")
+        self.label(box,"设备页单独授权。Ctrl + Alt + F10 恢复显示，Ctrl + Alt + F11 结束共享。",12,MUTED).pack(anchor="w",padx=15)
+        self.privacy_state=self.label(box,"",12,MUTED)
+        self.privacy_state.pack(anchor="w",padx=15,pady=4)
+        self.restore_button=self.btn(box,"恢复本地显示",self.h.privacy.restore,FIELD)
+        self.restore_button.pack(anchor="w",padx=14,pady=7)
+        box=self.card(f,"会话数据")
+        self.check(box,"files","允许文件传输（每次需本机选择文件或保存位置）")
+        clip={"关闭":"off","仅发送":"send","仅接收":"receive","双向同步":"both"}
+        row=self.row(box)
+        self.label(row,"文本剪贴板 · 以本机为准").pack(side="left")
+        picker=self.option_menu(row,values=list(clip),command=lambda name:self.h.setting("clipboard",clip[name]))
+        picker.set(next((name for name,v in clip.items() if v==self.h.cfg["clipboard"]),"关闭"))
+        picker.pack(side="right")
+        self.label(box,"仅同步新复制的文本。临时会话需在此重新选择权限。请勿复制密码。",12).pack(anchor="w",padx=15,pady=6)
         box=self.card(f,"授权管理");row=self.row(box)
         self.btn(row,"已授权设备",lambda:self.show("设备")).pack(side="left",padx=2)
         self.btn(row,"终止会话",lambda:self.h.stop("已停止共享"),FIELD).pack(side="left",padx=2)
@@ -367,7 +443,7 @@ class Dashboard:
         self.btn(row,"断开",lambda:h.stop("已停止共享"),FIELD).pack(side="left")
         h.answer=self.textbox(box,height=65,fg_color=FIELD);h.answer.pack(fill="x",padx=14,pady=5);h.answer.configure(state="disabled")
         c.CTkLabel(box,textvariable=h.status,wraplength=470,justify="left",text_color=MUTED).pack(anchor="w",padx=14,pady=6)
-        self.label(f,"NearScreen 1.4  ·  Windows x64",12,MUTED).pack(anchor="w",padx=16,pady=10)
+        self.label(f,"NearScreen 1.6  ·  Windows x64",12,MUTED).pack(anchor="w",padx=16,pady=10)
     def select_theme(self,label):
         self.h.setting("theme",THEMES[label])
         c.set_appearance_mode(THEMES[label])
@@ -391,14 +467,14 @@ class Dashboard:
     def authorize(self,name,identity,code,future,guest=False):
         h=self.h
         if h.usb_task or h.pc or h.paused or self.prompt is not None:future.set_result(None);return
-        self.open();w=self.window(self.root,fg_color=self.bg);self.prompt=w;w.title("访客请求临时协助" if guest else "新设备请求远程控制");w.transient(self.root);w.geometry("455x365")
+        self.open();w=self.window(self.root,fg_color=self.bg);self.prompt=w;w.title("访客请求临时协助" if guest else "新设备请求远程控制");w.transient(self.root);w.geometry("455x396")
         w.grab_set();w.lift()
         self.label(w,"▣  "+name,20).pack(anchor="w",padx=24,pady=(20,5))
         known=any(v.get("fingerprint")==identity for v in h.trust.devices.values())
         self.label(w,("访客协助" if guest else "已识别设备" if known else "首次连接")+"  ·  "+stamp(__import__("time").time()),13,MUTED).pack(anchor="w",padx=24)
         self.label(w,"设备指纹  "+identity[:16],13,MUTED).pack(anchor="w",padx=24)
         self.label(w,"手机核对码   "+code,20,GREEN).pack(anchor="w",padx=24,pady=8)
-        self.label(w,"请求观看屏幕及控制鼠标、键盘",14).pack(anchor="w",padx=24)
+        self.label(w,"请求观看屏幕及控制鼠标、键盘\n文件需本地确认，剪贴板与手机麦克风受安全设置限制",14).pack(anchor="w",padx=24)
         checked=tk.BooleanVar(master=w);keep=tk.BooleanVar(master=w)
         def done(value):
             if not future.done():future.set_result(value)
@@ -435,6 +511,21 @@ class Dashboard:
             index=int(theme=="Dark")
             self.qimage.configure(bg="white" if self.glass else CARD[index],fg="#40516B" if self.glass else MUTED[index])
         live=h.usb_live or bool(h.pc and h.pc.connectionState=="connected")
+        voice=h.voice.state()
+        state="静音" if voice["muted"] else "接收中" if voice["enabled"] else "关闭"
+        device=voice["device"] or ("未检测到配对的虚拟音频线，仅可诊断电平" if live and not h.usb_live else "连接后检测虚拟音频线")
+        put(self.voice_state,text=f"麦克风{state}  ·  {voice['level']}%  ·  "+device)
+        private=h.privacy.state()
+        privacy_status="隐私屏幕已开启" if private["active"] else "正在验证画面" if private["pending"] else "关闭  ·  "+(private["reason"] or "已授权")
+        mon=h.monitor_labels()[h.displays.index(h.current_display())+1] if h.displays else "无显示器"
+        put(self.privacy_state,text=privacy_status+"  ·  "+mon)
+        put(self.restore_button,state="normal" if private["active"] or private["pending"] else "disabled")
+        hdr=h.current_display().get("hdr",{})
+        info=h.ext.color.state() if live and h.ext and h.ext.color else None
+        source="系统 HDR 已开启" if hdr.get("active") else "系统 HDR 已关闭" if hdr.get("supported") else "当前屏幕未报告 HDR"
+        output=(info["color"]+f" {info['depth']} bit · "+(info["reason"] or ("已确认" if info["confirmed"] else "等待终端确认" if info["depth"]==10 else "兼容输出"))) if info else "SDR 8 bit" if live else "进入全屏后协商 HDR"
+        put(self.color_label,text=source+" · "+output)
+        put(self.decoder_label,text=("编码 "+h.metric_values[-1]+"  ·  解码 "+(h.decoder_info or "N/A")) if live else "连接后根据两端能力协商，无法硬编时使用兼容编码。")
         mode="已暂停" if h.paused else "已连接" if live else "正在连接" if h.usb_task else "正在配对" if h.pc or h.pair.state in ("等待电脑授权","正在协商") else h.idle_state
         color={"已连接":GREEN,"等待连接":GREEN,"正在配对":("#294F95","#A4BCFF"),"连接异常":YELLOW}.get(mode,MUTED)
         put(self.badge,text=("●  " if self.glass else "")+mode,text_color=color)
@@ -448,16 +539,21 @@ class Dashboard:
         if not h.pair.id and getattr(self,"image",None):
             self.qimage.configure(image="",text=h.pair.state);self.image=self.qr_bitmap=self.qr_size=None
         elapsed=int(time.monotonic()-h.started) if live and h.started else 0
-        mon=h.monitor_labels()[min(h.cfg["monitor"],len(h.monitor_labels())-1)]
         elapsed_label=f"{elapsed//3600:02}:{elapsed//60%60:02}:{elapsed%60:02}"
         path=h.route() or "N/A"
+        color_status="SDR · 8 bit"
+        if info and info["mode"]=="PQ":
+            color_status="HDR · 10 bit · BT.2020 PQ"+(" · 终端已呈现" if info["confirmed"] else " · 等待确认")
+            if info["ackMs"] is not None:color_status+=f" · 确认 {info['ackMs']} ms"
+        elif info and info["mode"]=="mapped":color_status="SDR · 8 bit · BT.709 · 色调映射"
         if self.glass:
+            put(self.performance_title,text="连接性能"+("    "+color_status if live else ""))
             values=(mode,mon,path,h.peer_name or "未连接设备",elapsed_label if live else "—","已授权" if live else "无活动授权")
             for widget,value in zip(self.session_fields,values):put(widget,text=value)
             for widget,value in zip(self.metric_values,h.metric_values):put(widget,text=value)
         else:
             put(self.session,text=f"{mode}   ·   {mon}   ·   {path}\n{h.peer_name or '未连接设备'}   ·   {elapsed_label}   ·   "+("已授权" if live else "无活动授权"))
-            put(self.metrics,text=h.metrics)
+            put(self.metrics,text=h.metrics+("\n"+color_status if live else ""))
         put(self.stop_btn,state="normal" if live else "disabled")
         lan="LAN 就绪" if h.trust.tcp and h.cfg["lan"] else "LAN 未监听"
         cloud="MQTT 在线" if h.trust.client and h.trust.client.is_connected() else "MQTT 未连接"
@@ -510,6 +606,7 @@ class Dashboard:
             self.h.quit()
 
     def close_window(self):
+        self.h.privacy.restore("关闭窗口")
         if self.close_prompt and self.close_prompt.winfo_exists():
             self.close_prompt.lift()
             return
@@ -561,5 +658,5 @@ class Dashboard:
           M("断开所有设备",action(lambda:h.stop("已停止共享"))),
           M(lambda _:("恢复远程控制" if h.paused else "暂停远程控制"),action(h.toggle_pause)),
           M("退出 NearScreen",action(h.quit)))
-        self.tray=controls.TrayIcon("NearScreen",icon(),"NearScreen 1.4",menu,ui=self);self.tray.run_detached()
+        self.tray=controls.TrayIcon("NearScreen",icon(),"NearScreen 1.6",menu,ui=self);self.tray.run_detached()
 

@@ -12,6 +12,13 @@ import org.json.*;
 
 public final class Controller extends Activity {
     private WebView page;
+    private HdrOutput hdrOutput;
+    private PermissionRequest pendingAudio;
+    private volatile long audioConsent;
+    private boolean foreground;
+    private TextSync textSync;
+    private DocumentStore documents;
+    private final CodecSupport codecs=new CodecSupport();
     private volatile boolean usbCable;
     private volatile UsbControl usb;
     private final android.content.BroadcastReceiver cableReceiver=new android.content.BroadcastReceiver(){
@@ -33,6 +40,8 @@ public final class Controller extends Activity {
         frame = new android.widget.FrameLayout(this);
         darkSurface=systemNight();
         frame.addView(page);
+        hdrOutput=new HdrOutput(this,page,frame);
+        page.addJavascriptInterface(hdrOutput,"HdrOutput");
         updateSurface();
         frame.setOnApplyWindowInsetsListener((v, insets) -> {
             if (immersive || glassStyle()) v.setPadding(0,0,0,0);
@@ -48,6 +57,10 @@ public final class Controller extends Activity {
         });
         page.getSettings().setJavaScriptEnabled(true);
         page.getSettings().setDomStorageEnabled(true);
+        documents=new DocumentStore(this,page);
+        page.addJavascriptInterface(documents,"Documents");
+        textSync=new TextSync(this,page);
+        page.addJavascriptInterface(textSync,"TextSync");
         page.addJavascriptInterface(new LocalLink(), "Near");
         page.getSettings().setAllowFileAccess(false);
         page.getSettings().setAllowContentAccess(false);
@@ -83,12 +96,29 @@ public final class Controller extends Activity {
                 fileChoice=cb;
                 android.content.Intent pick=new android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT)
                     .addCategory(android.content.Intent.CATEGORY_OPENABLE).setType("*/*");
+                pick.putExtra(android.content.Intent.EXTRA_ALLOW_MULTIPLE,params.getMode()==FileChooserParams.MODE_OPEN_MULTIPLE);
                 try{startActivityForResult(pick,21);}catch(android.content.ActivityNotFoundException ex){
                     fileChoice=null;cb.onReceiveValue(null);
                 }
                 return true;
             }
+            @Override public void onPermissionRequestCanceled(PermissionRequest r){
+                if(r==pendingAudio)pendingAudio=null;
+            }
             @Override public void onPermissionRequest(PermissionRequest r){
+                if(r.getResources().length==1 && PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(r.getResources()[0])){
+                    if(!foreground || pendingAudio!=null || !HOME.equals(page.getUrl()) ||
+                       !"https://appassets.androidplatform.net".equals(r.getOrigin().toString().replaceAll("/$","")) ||
+                       android.os.SystemClock.elapsedRealtime()>audioConsent){r.deny();return;}
+                    audioConsent=0;
+                    if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)==android.content.pm.PackageManager.PERMISSION_GRANTED)
+                        r.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
+                    else{
+                        pendingAudio=r;
+                        requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO},18);
+                    }
+                    return;
+                }
                 if("https://appassets.androidplatform.net".equals(r.getOrigin().toString().replaceAll("/$","")) &&
                     checkSelfPermission(android.Manifest.permission.CAMERA)==android.content.pm.PackageManager.PERMISSION_GRANTED &&
                     java.util.Arrays.asList(r.getResources()).contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE)){
@@ -109,7 +139,7 @@ public final class Controller extends Activity {
                         if(image!=null)return image;
                     }catch(NumberFormatException ignored){}
                 }
-                if (HOME.equals(url) || (("paho.js".equals(name) || "trust.js".equals(name) || "qr.js".equals(name) || "jsQR.js".equals(name) || "operations.js".equals(name) || "preview.js".equals(name) || java.util.Arrays.asList("keyboard.js","glass.js","glass.css","brand.webp","mascot.webp","preview-glass.webp","preview-classic.webp").contains(name))
+                if (HOME.equals(url) || (("paho.js".equals(name) || "trust.js".equals(name) || "qr.js".equals(name) || "jsQR.js".equals(name) || "operations.js".equals(name) || "preview.js".equals(name) || java.util.Arrays.asList("features.js","advanced.js","sharing.js","recovery.js","transfers.js","keyboard.js","glass.js","glass.css","brand.webp","mascot.webp","preview-glass.webp","preview-classic.webp").contains(name))
                     && url.equals("https://appassets.androidplatform.net/" + name))) {
                     try { return new WebResourceResponse(name.endsWith(".js") ? "application/javascript" : name.endsWith(".css") ? "text/css" : name.endsWith(".webp") ? "image/webp" : "text/html", "utf-8", getAssets().open(name)); }
                     catch (IOException e) { return new WebResourceResponse("text/plain","utf-8",404,"Not Found",java.util.Collections.emptyMap(),new ByteArrayInputStream(new byte[0])); }
@@ -142,7 +172,7 @@ public final class Controller extends Activity {
     private void updateSurface(){
         int surfaceColor = immersive ? 0xff000000 : darkSurface ? 0xff12181e : 0xfff5f8fa;
         frame.setBackgroundColor(surfaceColor);
-        page.setBackgroundColor(surfaceColor);
+        page.setBackgroundColor(hdrOutput!=null&&hdrOutput.visible()?0:surfaceColor);
         getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(surfaceColor));
         int flags = immersive ? View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
                 : darkSurface ? 0 : View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
@@ -158,6 +188,10 @@ public final class Controller extends Activity {
         frame.requestApplyInsets();
     }
     public final class LocalLink {
+        @JavascriptInterface public void expectMic(){
+            audioConsent=android.os.SystemClock.elapsedRealtime()+8000;
+        }
+        @JavascriptInterface public String videoDecoders(){return codecs.inventory();}
         @JavascriptInterface public boolean prefersUsb(){
             return getSharedPreferences("connections",MODE_PRIVATE).getBoolean("preferUsb",true);
         }
@@ -171,7 +205,10 @@ public final class Controller extends Activity {
                 if(usb!=source || isDestroyed())return;
                 if(kind.equals("end"))usb=null;
                 page.evaluateJavascript("window.usbEvent?.("+JSONObject.quote(kind)+","+JSONObject.quote(source.code)+","+sequence+")",null);
-            }));
+            }),(source,payload)->runOnUiThread(()->{
+                if(usb==source && !isDestroyed())
+                    page.evaluateJavascript("window.usbExtension?.("+JSONObject.quote(source.code)+","+JSONObject.quote(payload)+")",null);
+            }),hdrOutput);
             usb.start();
         });}
         @JavascriptInterface public void usbSend(String code,String line){
@@ -375,8 +412,15 @@ public final class Controller extends Activity {
         super.onActivityResult(request,result,data);
         android.net.Uri uri=result==RESULT_OK && data!=null?data.getData():null;
         if(request==21 && fileChoice!=null){
-            fileChoice.onReceiveValue(uri==null?null:new android.net.Uri[]{uri});fileChoice=null;
+            android.content.ClipData items=result==RESULT_OK&&data!=null?data.getClipData():null;
+            if(items!=null){
+                android.net.Uri[] batch=new android.net.Uri[Math.min(17,items.getItemCount())];
+                for(int i=0;i<batch.length;i++)batch[i]=items.getItemAt(i).getUri();
+                fileChoice.onReceiveValue(batch);
+            }else fileChoice.onReceiveValue(uri==null?null:new android.net.Uri[]{uri});
+            fileChoice=null;
         }
+        if(request==23)documents.target(uri);
         if(request==22){
             String content=pendingDownload;pendingDownload=null;
             if(uri!=null && content!=null)new Thread(()->{
@@ -389,6 +433,13 @@ public final class Controller extends Activity {
     }
     @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] results){
         super.onRequestPermissionsResult(code,permissions,results);
+        if(code==18 && pendingAudio!=null){
+            PermissionRequest r=pendingAudio;
+            pendingAudio=null;
+            if(results.length>0 && results[0]==android.content.pm.PackageManager.PERMISSION_GRANTED && HOME.equals(page.getUrl()))
+                r.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
+            else r.deny();
+        }
         if(code==17)page.evaluateJavascript(results.length>0 && results[0]==android.content.pm.PackageManager.PERMISSION_GRANTED?"beginScan()":"cameraDenied()",null);
     }
     @Override public void onBackPressed() {
@@ -406,8 +457,23 @@ public final class Controller extends Activity {
         UsbControl previous=usb;usb=null;
         if(previous!=null)previous.close();
     }
+    @Override protected void onResume(){super.onResume();foreground=true;}
+    @Override protected void onPause(){
+        foreground=false;
+        audioConsent=0;
+        if(pendingAudio==null)page.evaluateJavascript("window.stopMic?.()",null);
+        super.onPause();
+    }
+    @Override protected void onStop(){
+        if(pendingAudio!=null){pendingAudio.deny();pendingAudio=null;}
+        page.evaluateJavascript("window.stopMic?.()",null);
+        super.onStop();
+    }
     @Override public void onDestroy() {
         closeUsb();
+        hdrOutput.destroy();
+        documents.close();
+        textSync.stop();
         unregisterReceiver(cableReceiver);
         page.destroy();
         super.onDestroy();

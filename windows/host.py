@@ -12,6 +12,7 @@ import winreg
 import subprocess
 from pathlib import Path
 from urllib.parse import urlparse
+import displays
 import ifaddr
 import customtkinter
 from cursor_shape import share_cursor
@@ -19,6 +20,13 @@ import usb_control
 from stun_selection import select_stun
 from render_feedback import RenderFeedback
 from fast_vp8 import DesktopVP8
+import video_codecs
+import av
+from privacy import Privacy
+from hdr import Surface
+from voice import Voice
+from session_v2 import Extensions
+from transfers import Transfers
 from desktop_playout import DesktopExtensions, register as register_playout_delay
 from session_tools import SessionTools
 from device_cover import wallpaper
@@ -62,6 +70,11 @@ class Desktop(VideoStreamTrack):
     def __init__(self):
         super().__init__()
         self.settings = ("720p", 30)
+        self.color=None
+        self.hdr_surface=Surface()
+        self.hdr_cooldown=0
+        self.privacy_check=False
+        self.private_samples=0
         self.worker = None
         self.finished = threading.Event()
         self.frame_lock = threading.Lock()
@@ -75,7 +88,8 @@ class Desktop(VideoStreamTrack):
         self.converter = VideoReformatter()
         self.capture_method = "GDI"
         self.monitor = 0
-        self.bounds = None
+        self.decoder_cap=240
+        self.bounds = self.target = self.captured = None
         self.can_send = None
         self.feedback = None
         self.wan_height = None
@@ -168,6 +182,7 @@ class Desktop(VideoStreamTrack):
 
     def read_frame(self):
         quality, fps = self.settings
+        fps=min(fps,self.color.max_rate if self.color and self.color.info=="PQ" else self.decoder_cap)
         now = time.perf_counter()
         if self.deadline > now:
             time.sleep(self.deadline - now)
@@ -177,23 +192,55 @@ class Desktop(VideoStreamTrack):
         self.deadline += interval
         if self.deadline < captured_at + interval / 2:
             self.deadline = captured_at + interval
-        if self.capture is None:
-            self.capture = mss.MSS()
-        monitors = self.capture.monitors[1:]
-        primary = next((m for m in monitors if m["left"] == 0 and m["top"] == 0), monitors[0])
-        chosen = monitors[self.monitor-1] if 0 < self.monitor <= len(monitors) else primary
-        self.bounds = chosen
-        pixels = self.grab_pixels(chosen)
-        frame = VideoFrame.from_numpy_buffer(pixels, format="bgra" if pixels.shape[2] == 4 else "rgb24")
-        short_side = min(frame.width, frame.height)
+        chosen = self.target
+        if not chosen:
+            if self.capture is None:self.capture=mss.MSS()
+            monitors=self.capture.monitors[1:]
+            primary=next((m for m in monitors if m["left"]==0 and m["top"]==0),monitors[0])
+            chosen=monitors[self.monitor-1] if 0<self.monitor<=len(monitors) else primary
+        w,h=chosen["width"],chosen["height"]
+        short_side = min(w,h)
         short_limit=HEIGHTS[quality]
         long_limit={"360p":640,"720p":1280,"1080p":1920,"2K":2560,"4K":3840}.get(quality)
         if short_limit and self.wan_height:
             short_limit = min(short_limit, self.wan_height)
-        scale=min(1,short_limit/short_side,long_limit/max(frame.width,frame.height)) if short_limit else 1
-        width = max(2, round(frame.width * scale / 2) * 2)
-        height = max(2, round(frame.height * scale / 2) * 2)
-        frame = self.converter.reformat(frame,width=width,height=height,format="yuv420p",threads=4)
+        scale=min(1,short_limit/short_side,long_limit/max(w,h)) if short_limit else 1
+        width = max(2, round(w * scale / 2) * 2)
+        height = max(2, round(h * scale / 2) * 2)
+        color=self.color
+        frame=None
+        hdr=chosen.get("hdr",{}).get("active")
+        if hdr and now>=self.hdr_cooldown:
+            if self.geometry is not None:
+                self.release_camera()
+                self.geometry=None
+            try:
+                pq=bool(color and color.prepare(width,height,self.settings[1]))
+                frame=self.hdr_surface.read(chosen,width,height,pq)
+                self.capture_method="DXGI FP16"
+                if color:color.info="PQ" if pq else "mapped"
+            except (OSError,RuntimeError,ValueError,av.FFmpegError):
+                self.hdr_surface.close()
+                self.hdr_cooldown=now+3
+                if color:color.failed="FP16 采集或硬编不可用，使用兼容采集"
+        if frame is None:
+            self.hdr_surface.close()
+            if color:color.info="SDR"
+            pixels = self.grab_pixels(chosen)
+            if self.privacy_check and self.private_samples>=0:
+                sample=pixels[::48,::48,:3].astype(np.int16)
+                # Fail open if the local cover or an excluded black frame leaks into capture.
+                blocked=(self.capture_method!="DXGI" or sample.max()<8 or
+                         np.mean(np.max(np.abs(sample-[49,24,14]),axis=2)<5)>.85)
+                self.private_samples=-1 if blocked else self.private_samples+1
+            frame = VideoFrame.from_numpy_buffer(pixels, format="bgra" if pixels.shape[2] == 4 else "rgb24")
+            frame=self.converter.reformat(frame,width=width,height=height,format="yuv420p",threads=4)
+        elif self.privacy_check and self.private_samples>=0:
+            arr=np.frombuffer(frame.planes[0],dtype=np.uint16 if frame.format.name=="p010le" else np.uint8)
+            samples=arr.reshape((height,-1))[::48,:width:48]
+            blocked=samples.max()<(80<<6 if frame.format.name=="p010le" else 24) or samples.std()<2
+            self.private_samples=-1 if blocked else self.private_samples+1
+        self.captured = chosen
         self.output_size = width,height
         frame.pts = round((captured_at - self.origin) * 90000)
         frame.time_base = Fraction(1, 90000)
@@ -212,10 +259,14 @@ class Desktop(VideoStreamTrack):
         try:
             while not self.finished.is_set():
                 frame = self.read_frame()
+                if self.color and self.color.info=="PQ" and frame.format.name=="p010le":
+                    if not self.finished.is_set() and self.captured==self.target:self.color.submit(frame,self.captured)
+                    continue
                 with self.frame_lock:
                     if self.finished.is_set():
                         break
-                    self.latest = frame
+                    if self.target and self.captured != self.target:continue
+                    self.latest = frame,self.captured
                     waiter, self.waiter = self.waiter, None
                 if waiter is not None:
                     loop.call_soon_threadsafe(self.wake, waiter)
@@ -228,6 +279,8 @@ class Desktop(VideoStreamTrack):
         finally:
             try:
                 self.release_camera()
+                self.hdr_surface.close()
+                if self.color:self.color.codec=None
                 if self.capture:
                     self.capture.close()
             finally:
@@ -247,7 +300,7 @@ class Desktop(VideoStreamTrack):
                 if self.capture_error is not None:
                     raise MediaStreamError from self.capture_error
                 if self.latest is not None:
-                    frame, self.latest = self.latest, None
+                    (frame,self.bounds), self.latest = self.latest, None
                     return frame
                 self.waiter = waiter = loop.create_future()
             await waiter
@@ -326,9 +379,19 @@ class Host:
         self.metric_values=("N/A",)*6
         self.metrics="FPS N/A   ·   分辨率 N/A   ·   码率 N/A   ·   RTT N/A   ·   丢包 N/A   ·   编码 N/A"
         self.previous_stats=None
+        self.ext=None
+        self.adaptive=None
+        self.decoder_info=""
         self.sender=None
         self.sent_frames=0
-        with mss.MSS() as capture:self.monitors=list(capture.monitors[1:])
+        self.monitors=self.displays=displays.inventory()
+        self.selected_id=None
+        self.blocked_resume=set()
+        self.transfers=Transfers(self)
+        self.voice=Voice(self)
+        self.privacy=Privacy(self)
+        self.local_prompt=False
+        self.display_input_ready=False
         self.interfaces=[(ip.ip,ip.network_prefix) for adapter in ifaddr.get_adapters() for ip in adapter.ips if isinstance(ip.ip,str)]
         self.networks=[ipaddress.ip_network(f"{ip}/{prefix}",strict=False) for ip,prefix in self.interfaces]
         self.remember=tk.BooleanVar(master=root,value=False)
@@ -341,9 +404,65 @@ class Host:
         self.monitor_task=self.loop.create_task(self.sample())
         self.closing=False
 
+    def current_display(self):
+        if not self.displays:return {}
+        chosen=self.selected_id or self.cfg.get("monitorId")
+        if chosen:
+            for d in self.displays:
+                if d["id"]==chosen:return d
+        elif 0<self.cfg["monitor"]<=len(self.displays):return self.displays[self.cfg["monitor"]-1]
+        return next((m for m in self.displays if m["primary"]),self.displays[0])
+
+    def select_display(self,ident):
+        if ident is not None and not any(d["id"]==ident for d in self.displays):return False
+        self.privacy.restore("切换显示器")
+        if self.ext and self.ext.color:self.ext.color.change()
+        self.selected_id=ident
+        self.release_left()
+        self.touch.cancel()
+        self.display_input_ready=False
+        if self.track:
+            with self.track.frame_lock:
+                self.track.target=self.current_display()
+                self.track.latest=None
+            self.sender._send_keyframe()
+        return True
+
+    def display_ready(self,bounds):
+        if not self.display_input_ready and bounds and bounds==self.current_display():
+            self.display_input_ready=True
+
     def monitor_labels(self):
-        primary=next((m for m in self.monitors if m["left"]==0 and m["top"]==0),self.monitors[0])
-        return [f"主显示器 · {primary['width']}×{primary['height']}"]+[f"显示器 {i} · {m['width']}×{m['height']}" for i,m in enumerate(self.monitors,1)]
+        return ["跟随主显示器"]+[f"显示器 {i} · {m['width']}×{m['height']} · {m['hz']} Hz" for i,m in enumerate(self.displays,1)]
+
+    def default_index(self):
+        if self.cfg.get("monitorId"):
+            return next((i for i,d in enumerate(self.displays,1) if d["id"]==self.cfg["monitorId"]),0)
+        return self.cfg["monitor"] if 0<=self.cfg["monitor"]<=len(self.displays) else 0
+
+    async def refresh_desktop(self):
+        try:
+            screens,addresses=await asyncio.to_thread(displays.snapshot)
+        except Exception:return  # a device can disappear between Win32 enumeration calls
+        if addresses!=self.interfaces:
+            self.interfaces=addresses
+            self.networks=[ipaddress.ip_network(f"{ip}/{prefix}",strict=False) for ip,prefix in addresses]
+            if not self.pc and not self.usb_task and not self.pair.waiter:self.generate()
+        if screens==self.displays:return
+        self.privacy.restore("显示器配置变化")
+        old=self.current_display()
+        self.displays=self.monitors=screens
+        if not screens:
+            if self.pc or self.usb_task:self.stop("没有可用的显示器")
+        elif self.current_display()!=old:
+            self.select_display(self.current_display()["id"])
+        if self.ext:self.ext.send("display",**self.ext.displays())
+        self.ui.virtual_visibility()
+        labels=self.monitor_labels()
+        for picker in self.ui.pickers:
+            if hasattr(picker,"values"):picker.values=labels
+            else:picker.configure(values=labels)
+            picker.set(labels[self.default_index()])
 
     def audit(self,event):
         directory=Path(self.cfg["logs"]) if self.cfg["logs"] else self.cfg.path.parent
@@ -366,6 +485,8 @@ class Host:
         box.insert("1.0",text);box.see("end");box.configure(state="disabled")
 
     def setting(self,k,v):
+        if k in ("privacy","mic") and v and (self.pc or self.usb_task):
+            raise ValueError("请在未共享时由本机开启此授权。")
         if k=="startup":
             cmd=subprocess.list2cmdline([sys.executable] if getattr(sys,"frozen",False) else [sys.executable,str(Path(__file__).resolve())])
             with winreg.CreateKey(winreg.HKEY_CURRENT_USER,r"Software\Microsoft\Windows\CurrentVersion\Run") as key:
@@ -373,8 +494,26 @@ class Host:
                 else:
                     try:winreg.DeleteValue(key,"NearScreen")
                     except FileNotFoundError:pass
+        if k=="monitor":self.cfg["monitorId"]=self.displays[v-1]["id"] if v else None
         self.cfg[k]=v;self.cfg.save()
-        if k=="mouse" and not v:self.release_left()
+        if k=="privacy" and not v:self.privacy.restore("权限关闭")
+        if k=="mic" and not v:self.voice.off()
+        if k in ("privacy","mic") and self.ext:self.ext.advanced()
+        if k=="clipboard" and self.ext and not self.ext.usb:
+            self.ext.local_clip=True
+        if k in ("files","keyboard") and not v:
+            self.transfers.detach(False)
+            self.transfers.purge()
+        if k in ("files","clipboard","keyboard") and self.ext and self.ext.clip:
+            self.ext.clip.policy(self.ext.clip.mode)
+        if k in ("codec","hdr") and self.ext and self.ext.color:
+            self.ext.color.change()
+            self.ext.advanced()
+        if k=="codec" and self.adaptive:
+            self.adaptive.preference=v
+            self.adaptive.bad.clear()
+            self.adaptive.config=None
+        if k=="mouse" and not v:self.release_left();self.touch.cancel()
         if k in ("lan","wan"):
             self.stop("网络策略已更新，需重新连接");self.trust.close();self.generate()
         if k=="automatic" and not v and self.active_id:self.stop("已关闭可信自动重连")
@@ -384,6 +523,8 @@ class Host:
             if self.channel and self.channel.readyState=="open":
                 self.channel.send(json.dumps(dict(type="hostSettings",quality=self.track.settings[0],fps=self.track.settings[1])))
         if k=="monitor":
+            self.select_display(None)
+            if self.ext:self.ext.send("display",**self.ext.displays())
             for picker in self.ui.pickers:picker.set(self.monitor_labels()[v])
         self.audit("设置已更新 "+k)
 
@@ -415,8 +556,16 @@ class Host:
         return answer or {"error":"无法生成答复"}
 
     def change_device(self,ident,changes):
+        if (self.pc or self.usb_task) and changes.get("privacy") and not self.trust.devices[ident].get("privacy"):
+            self.ui.dialog("授权未变更","请结束共享后再授予隐私屏幕权限。")
+            return
+        if self.active_id==ident and changes.get("privacy") is False:self.privacy.restore("设备授权已撤回")
         self.trust.devices[ident].update(changes);self.trust.save();self.trust.refresh()
-        if self.active_id==ident and changes.get("mouse") is False:self.release_left()
+        if not changes.get("files",True) or not changes.get("keyboard",True):
+            self.transfers.purge(ident)
+            if self.active_id==ident:self.transfers.detach(False)
+        if self.active_id==ident and self.ext and self.ext.clip:self.ext.clip.policy(self.ext.clip.mode)
+        if self.active_id==ident and changes.get("mouse") is False:self.release_left();self.touch.cancel()
         if self.active_id==ident and (changes.get("auto") is False or changes.get("cloud") is False):
             self.stop("设备授权已更新")
         self.refresh_list();self.audit("设备授权已更新")
@@ -425,6 +574,7 @@ class Host:
         if self.ui.selected=="设备":self.ui.devices()
 
     def revoke(self,ident):
+        self.transfers.purge(ident)
         self.trust.remove(ident)
         if self.active_id==ident:
             if self.channel and self.channel.readyState=="open":self.channel.send(json.dumps(dict(type="revoked",id=ident)))
@@ -455,11 +605,29 @@ class Host:
                     (route=="LAN" or not self.active_id or self.trust.devices.get(self.active_id,{}).get("cloud",False)))
 
     async def sample(self):
+        last=0
         while True:
             await asyncio.sleep(1)
+            if time.monotonic()-last>=3:
+                last=time.monotonic()
+                await self.refresh_desktop()
+                self.transfers.purge(expired=True)
             pc=self.pc
+            if self.ext and self.ext.ready:
+                self.ext.video()
+                self.ext.advanced()
+                if self.ext.clip:self.ext.clip.poll()
+                if self.ext.last_heartbeat and time.monotonic()-self.ext.last_heartbeat>5:
+                    self.release_left()
+                    self.touch.cancel()
+                if self.ext.last_heartbeat and time.monotonic()-self.ext.last_heartbeat>18:
+                    self.stop("网络中断")
+                    continue
             if not pc or pc.connectionState!="connected":continue
             if not self.permitted():self.stop("当前路径已被安全策略禁止");continue
+            if self.ext and self.ext.color and self.ext.color.sample():
+                self.previous_stats=None
+                continue
             stats=await pc.getStats()
             if pc is not self.pc:continue
             out=next((s for s in stats.values() if s.type=="outbound-rtp" and s.kind=="video"),None)
@@ -505,6 +673,17 @@ class Host:
         usb_control.start(self, code, handle_input, keyboard_dispatch, Desktop)
 
     def stop(self, message):
+        self.privacy.restore("会话已结束")
+        self.voice.detach()
+        if self.ext and self.ext.ready:
+            if message in ("已停止共享","设备授权已更新","已撤销授权","连接暂停或已有会话","网络策略已更新，需重新连接","已关闭可信自动重连"):
+                if self.active_id:self.blocked_resume.add(self.active_id)
+                self.ext.send("end",reason="revoked" if message=="已撤销授权" else "stopped")
+            self.ext.ready=False
+        self.transfers.detach(message in ("网络中断","手机已断开","可信任手机正在更新连接","连接已结束，请重新配对"))
+        self.ext=None
+        self.selected_id=None
+        self.display_input_ready=False
         if self.usb_live:self.audit("USB 控制结束")
         self.usb_live = False
         if self.usb_task:
@@ -518,6 +697,8 @@ class Host:
         if self.pair.waiter and not self.pair.waiter.done():self.pair.cancel("已取消")
         self.qr_session=None
         if self.pc:self.audit("远控会话结束")
+        self.adaptive=None
+        self.decoder_info=""
         self.peer_name="";self.started=None;self.previous_stats=None;self.sent_frames=0
         self.metric_values=("N/A",)*6
         self.metrics="FPS N/A   ·   分辨率 N/A   ·   码率 N/A   ·   RTT N/A   ·   丢包 N/A   ·   编码 N/A"
@@ -534,12 +715,21 @@ class Host:
             self.track.stop()
             self.track = None
         if old:
-            self.loop.create_task(old.close())
+            async def drain():
+                # Input and capture are already revoked. Let SCTP send the end notification.
+                await asyncio.sleep(.12)
+                await old.close()
+            self.loop.create_task(drain())
         self.show_answer("")
         self.grant.configure(state="normal")
         self.status.set(message)
 
     async def accept(self, invite=None, ident=None, qr=None):
+        if not self.displays:return {"error":"没有可用的显示器"}
+        if ident and ident in self.blocked_resume:
+            if isinstance(invite,dict) and isinstance(invite.get("ns"),dict) and invite["ns"].get("resume"):
+                return {"error":"已停止共享，请手动连接"}
+            self.blocked_resume.discard(ident)
         if self.usb_task:return {"error":"USB 会话进行中"}
         if self.paused or not (self.cfg["lan"] or self.cfg["wan"]):return {"error":"电脑已暂停控制"}
         if ident and (not self.cfg["automatic"] or not self.trust.devices.get(ident,{}).get("auto",True)):return {"error":"自动重连未授权"}
@@ -579,9 +769,10 @@ class Host:
                     return {"error":"连接已取消"}
             feedback = RenderFeedback()
             self.track = Desktop()
+            self.track.target=self.current_display()
             self.track.monitor=self.cfg["monitor"]
             self.track.configure(self.cfg["quality"],min(self.cfg["fps"],self.cfg["cap"]))
-            self.track.can_send=self.permitted
+            self.track.can_send=lambda:self.pc is pc and self.permitted()
             self.sender=pc.addTrack(self.track)
             self.sender._RTCRtpSender__rtp_header_extensions_map=DesktopExtensions()
             def report_audio(enabled, reason=""):
@@ -602,6 +793,7 @@ class Host:
                 await original_send(packet)
                 if pc is self.pc and len(packet)>=12 and packet[1]&128 and int.from_bytes(packet[8:12],"big")==ssrc:
                     self.sent_frames+=1
+                    self.display_ready(self.track.bounds)
                     feedback.sent(int.from_bytes(packet[4:8],"big"))
             transport._send_rtp=counted
 
@@ -621,7 +813,7 @@ class Host:
                         self.trust.devices[ident]["last"]=int(time.time());self.trust.save()
                     self.timer.cancel()
                     name = self.trust.devices.get(self.active_id, {}).get("name", "本次授权的手机")
-                    self.status.set("正在共享主屏 · " + name)
+                    self.status.set("正在共享桌面 · " + name)
                 elif pc.connectionState in ("failed", "closed"):
                     self.stop("连接已结束，请重新配对")
 
@@ -629,15 +821,32 @@ class Host:
                 return (self.pc is pc and pc.connectionState == "connected" and self.permitted()
                         and self.cfg["keyboard"] and self.trust.devices.get(self.active_id,{}).get("keyboard",True))
             tools = SessionTools(tool_allowed, None)
+            def files_enabled():
+                return tool_allowed() and self.cfg["files"] and self.trust.devices.get(self.active_id,{}).get("files",True)
+            tools.files_allowed=lambda:files_enabled() and not self.transfers.choosing
             @pc.on("datachannel")
             def channel_ready(channel):
+                if channel.label=="hdr-v1":
+                    if self.pc is pc and self.ext and self.ext.color:self.ext.color.attach(channel,self.ext)
+                    else:channel.close()
+                    return
+                if channel.label == "file-v2" and self.pc is pc:
+                    self.transfers.attach(channel,self.ext,lambda:files_enabled() and not tools.busy)
+                    return
                 if channel.label == "preview-file":
+                    self.privacy.restore("本地文件授权")
                     tools.attach(channel)
                     return
                 if channel.label != "control" or self.pc is not pc:
                     channel.close()
                     return
+                if self.channel and self.channel.readyState=="open":
+                    channel.close()
+                    return
                 self.channel = tools.control = channel
+                ext=Extensions(self,channel.send,lambda:self.pc is pc and self.channel is channel and
+                    channel.readyState=="open" and pc.connectionState=="connected" and self.permitted())
+                self.ext=ext
                 async def send_device_card(ident):
                     cover=await asyncio.to_thread(wallpaper)
                     if (self.pc is pc and self.active_id==ident and ident in self.trust.devices
@@ -652,6 +861,13 @@ class Host:
                 def message(raw):
                     nonlocal remember,card_task
                     if self.pc is pc and pc.connectionState == "connected":
+                        if isinstance(raw,str) and len(raw)<=65536:
+                            try:msg=json.loads(raw)
+                            except (ValueError,RecursionError):return
+                            if not isinstance(msg,dict):return
+                            if msg.get("type")=="ns":
+                                ext.handle(msg)
+                                return
                         if remember and isinstance(raw, str) and len(raw) <= 256:
                             try:
                                 hello = json.loads(raw)
@@ -696,7 +912,8 @@ class Host:
                             if kind=="leftRelease":
                                 self.release_left()
                                 return
-                            if tools.busy:return
+                            if tools.busy or self.transfers.choosing:return
+                            if not self.display_input_ready and kind in ("move","click","right","up","down","leftPress","tablet"):return
                             if kind=="leftPress":
                                 if self.left_held or not (self.cfg["mouse"] and device.get("mouse",True)):return
                                 if not handle_input(json.dumps({**event,"type":"move"}),self.track.bounds):return
@@ -707,6 +924,7 @@ class Host:
                                 if tool_allowed():keyboard_dispatch(event)
                                 return
                             if kind in ("terminal","restart","shutdown"):
+                                self.privacy.restore("本地系统操作")
                                 if tool_allowed():self.loop.create_task(tools.system(kind))
                                 return
                             if kind=="tablet":
@@ -734,15 +952,21 @@ class Host:
 
             self.timer = self.loop.call_later(180, self.stop, "配对已过期，请重新生成邀请")
             await pc.setRemoteDescription(RTCSessionDescription(invite["sdp"], "offer"))
+            for receiver in pc.getReceivers():
+                if receiver.track and receiver.track.kind=="audio":
+                    self.voice.attach(receiver.track)
+                    break
             if "vp8/90000" in invite["sdp"].lower():
                 codecs = RTCRtpSender.getCapabilities("video").codecs
                 for transceiver in pc.getTransceivers():
                     if transceiver.kind == "video":
                         transceiver.setCodecPreferences([c for c in codecs if c.mimeType.lower() in ("video/vp8","video/rtx")])
+            video=next(t for t in pc.getTransceivers() if t.sender is self.sender)
+            self.adaptive=video_codecs.install(self.sender,video,invite["sdp"],invite.get("ns"),self.track,self.cfg["codec"])
             answer = await pc.createAnswer()
             # Use the encoder only when VP8 is the negotiated primary video codec.
             for transceiver in pc.getTransceivers():
-                if (transceiver.sender is self.sender and transceiver._codecs
+                if (not self.adaptive and transceiver.sender is self.sender and transceiver._codecs
                         and transceiver._codecs[0].mimeType.lower() == "video/vp8"):
                     self.sender._RTCRtpSender__encoder = DesktopVP8()
             await pc.setLocalDescription(answer)
@@ -766,6 +990,8 @@ class Host:
         if self.ui.tick_job:self.root.after_cancel(self.ui.tick_job)
         if self.ui.tray:self.ui.tray.stop()
         self.stop("已结束")
+        self.voice.worker.shutdown(wait=False)
+        self.transfers.purge()
         self.trust.close()
         if self.loop.is_running():self.loop.stop()
 
